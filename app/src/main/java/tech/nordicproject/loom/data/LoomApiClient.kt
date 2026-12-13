@@ -391,6 +391,38 @@ class LoomApiClient(
         }
     }
 
+    suspend fun transferConnectPlayback(
+        token: String,
+        targetDeviceId: String,
+        play: Boolean = true,
+    ): Result<Unit> {
+        val payload = buildJsonObject {
+            put("targetDeviceId", targetDeviceId)
+            put("play", play)
+        }.toString()
+        val req = reqBuilder("/connect/transfer", token)
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        return exec(req, "Transfer failed.").map { }
+    }
+
+    suspend fun sendConnectCommand(
+        token: String,
+        targetDeviceId: String,
+        command: String,
+        payload: kotlinx.serialization.json.JsonObject = buildJsonObject {},
+    ): Result<Unit> {
+        val body = buildJsonObject {
+            put("targetDeviceId", targetDeviceId)
+            put("command", command)
+            put("payload", payload)
+        }.toString()
+        val req = reqBuilder("/connect/command", token)
+            .post(body.toRequestBody(jsonMedia))
+            .build()
+        return exec(req, "Command failed.").map { }
+    }
+
     suspend fun resolveTrackStream(
         token: String,
         trackId: String,

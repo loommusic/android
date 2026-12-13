@@ -177,7 +177,7 @@ fun VisualLyricsScreen(
                 Icon(
                     Icons.Rounded.KeyboardArrowDown,
                     "Back",
-                    tint = if (light) LoomColors.TextPrimary else Color.White,
+                    tint = if (light) Color(0xFF111114) else Color.White,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(4.dp))
@@ -186,7 +186,7 @@ fun VisualLyricsScreen(
                     fontFamily = LoomUiFont,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.5.sp,
-                    color = if (light) LoomColors.TextPrimary else Color.White,
+                    color = if (light) Color(0xFF111114) else Color.White,
                 )
             }
         }
@@ -200,8 +200,8 @@ fun VisualLyricsScreen(
         ) {
             val hudBg = if (light) Color(0xE0FFFFFF) else Color(0xCC14151C)
             val hudBorder = if (light) Color(0x1A111218) else Color(0x22FFFFFF)
-            val hudText = if (light) LoomColors.TextPrimary else Color.White
-            val hudMuted = if (light) LoomColors.TextSecondary else Color(0xAAFFFFFF)
+            val hudText = if (light) Color(0xFF111114) else Color.White
+            val hudMuted = if (light) Color(0xFF55555E) else Color(0xAAFFFFFF)
 
             Row(
                 modifier = Modifier

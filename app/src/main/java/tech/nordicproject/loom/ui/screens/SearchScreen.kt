@@ -55,17 +55,24 @@ import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
 import tech.nordicproject.loom.ui.theme.LoomUiFont
 
+private data class GenreCardSpec(
+    val name: String,
+    val lightBg: Color,
+    val darkBg: Color,
+    val darkAccentBorder: Color,
+)
+
 private val INTERNATIONAL_GENRES = listOf(
-    "Pop" to Color(0xFFFFF0EB),
-    "Rap" to Color(0xFFEEEFFF),
-    "Electronic" to Color(0xFFEAF7FF),
-    "R&B" to Color(0xFFFFEFF6),
-    "Rock" to Color(0xFFF3F1ED),
-    "Indie" to Color(0xFFEDF8F1),
-    "Jazz" to Color(0xFFFFF7E8),
-    "Lo-Fi" to Color(0xFFF2EEFF),
-    "Afrobeats" to Color(0xFFFFEFE6),
-    "Classical" to Color(0xFFF0F4F8),
+    GenreCardSpec("Pop", Color(0xFFFFF0EB), Color(0xFF281A18), Color(0xFF4A2B26)),
+    GenreCardSpec("Rap", Color(0xFFEEEFFF), Color(0xFF1A1B2E), Color(0xFF303358)),
+    GenreCardSpec("Electronic", Color(0xFFEAF7FF), Color(0xFF14222D), Color(0xFF233E52)),
+    GenreCardSpec("R&B", Color(0xFFFFEFF6), Color(0xFF281823), Color(0xFF4C2841)),
+    GenreCardSpec("Rock", Color(0xFFF3F1ED), Color(0xFF23201D), Color(0xFF413B34)),
+    GenreCardSpec("Indie", Color(0xFFEDF8F1), Color(0xFF15251D), Color(0xFF264736)),
+    GenreCardSpec("Jazz", Color(0xFFFFF7E8), Color(0xFF282115), Color(0xFF4A3C23)),
+    GenreCardSpec("Lo-Fi", Color(0xFFF2EEFF), Color(0xFF201A2F), Color(0xFF3B2E59)),
+    GenreCardSpec("Afrobeats", Color(0xFFFFEFE6), Color(0xFF2A1D15), Color(0xFF503423)),
+    GenreCardSpec("Classical", Color(0xFFF0F4F8), Color(0xFF182029), Color(0xFF2C3B4C)),
 )
 
 @Composable
@@ -134,6 +141,11 @@ fun SearchScreen(
                         unfocusedBorderColor = LoomColors.BorderDefault,
                         focusedContainerColor = LoomColors.BgAlabaster,
                         unfocusedContainerColor = LoomColors.BgAlabaster,
+                        focusedTextColor = LoomColors.TextPrimary,
+                        unfocusedTextColor = LoomColors.TextPrimary,
+                        focusedPlaceholderColor = LoomColors.TextMuted,
+                        unfocusedPlaceholderColor = LoomColors.TextMuted,
+                        cursorColor = LoomColors.BrandPrimary,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -412,20 +424,22 @@ fun SearchScreen(
                                 .padding(bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            pair.forEach { (genre, bg) ->
+                            pair.forEach { spec ->
+                                val bg = if (LoomColors.IsDark) spec.darkBg else spec.lightBg
+                                val borderCol = if (LoomColors.IsDark) spec.darkAccentBorder else LoomColors.BorderSubtle
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(68.dp)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(bg)
-                                        .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(16.dp))
-                                        .clickable { onBrowseGenre(genre) }
+                                        .border(1.dp, borderCol, RoundedCornerShape(16.dp))
+                                        .clickable { onBrowseGenre(spec.name) }
                                         .padding(horizontal = 16.dp),
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
                                     Text(
-                                        text = genre,
+                                        text = spec.name,
                                         fontFamily = LoomDisplayFont,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.5.sp,

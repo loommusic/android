@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,14 +24,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,19 +56,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tech.nordicproject.loom.BuildConfig
 import tech.nordicproject.loom.state.LoomUiState
 import tech.nordicproject.loom.ui.components.DomedPrimarySurface
 import tech.nordicproject.loom.ui.components.LoomUserAvatar
+import tech.nordicproject.loom.ui.theme.LOOM_ACCENT_PRESETS
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
-import tech.nordicproject.loom.ui.theme.LoomUiFont
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: LoomUiState,
     onBack: () -> Unit,
     onPickAvatar: () -> Unit,
     onSaveSettings: (String, String, String, Boolean, String) -> Unit,
+    onSetDarkMode: (Boolean) -> Unit,
+    onSetAccentHex: (Long) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onStartYouTubeConnect: () -> Unit,
     onDisconnectYouTube: () -> Unit,
     onSignOut: () -> Unit,
@@ -86,6 +95,10 @@ fun SettingsScreen(
         unfocusedBorderColor = LoomColors.BorderDefault,
         focusedContainerColor = LoomColors.BgWhite,
         unfocusedContainerColor = LoomColors.BgWhite,
+        focusedTextColor = LoomColors.TextPrimary,
+        unfocusedTextColor = LoomColors.TextPrimary,
+        focusedLabelColor = LoomColors.BrandPrimary,
+        unfocusedLabelColor = LoomColors.TextSecondary,
     )
 
     LazyColumn(
@@ -99,10 +112,216 @@ fun SettingsScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = LoomColors.TextPrimary,
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
-                Text("Settings", fontFamily = LoomDisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
+                Text(
+                    text = "Settings",
+                    fontFamily = LoomDisplayFont,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 26.sp,
+                    color = LoomColors.TextPrimary,
+                )
+            }
+        }
+
+        // Personalization / Appearance Card (Theme Mode + Accent Picker)
+        item {
+            SettingsCard(title = "Appearance") {
+                Text(
+                    text = "Theme Mode",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    color = LoomColors.TextPrimary,
+                )
+                Text(
+                    text = "Switch between pure crisp Light mode and studio Dark mode.",
+                    fontSize = 12.sp,
+                    color = LoomColors.TextMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    listOf(
+                        Triple(false, "Light", Color(0xFFFFFFFF) to Color(0xFFF1F1F5)),
+                        Triple(true, "Dark", Color(0xFF0E0E13) to Color(0xFF1D1D27)),
+                    ).forEach { (darkOpt, label, previewPalette) ->
+                        val selected = state.darkMode == darkOpt
+                        val (bgPreview, cardPreview) = previewPalette
+                        val fgPreview = if (darkOpt) Color(0xFFF5F5FA) else Color(0xFF111114)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(LoomColors.BgWhite)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) LoomColors.BrandPrimary else LoomColors.BorderSubtle,
+                                    shape = RoundedCornerShape(16.dp),
+                                )
+                                .clickable { onSetDarkMode(darkOpt) }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(bgPreview)
+                                    .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(10.dp))
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(42.dp)
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(fgPreview.copy(alpha = 0.85f)),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(16.dp)
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(LoomColors.BrandPrimary),
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    repeat(3) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(18.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(cardPreview),
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp,
+                                    color = LoomColors.TextPrimary,
+                                )
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(LoomColors.BrandPrimary),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Accent Color",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            color = LoomColors.TextPrimary,
+                        )
+                        Text(
+                            text = "Highlights buttons, active controls & progress",
+                            fontSize = 12.sp,
+                            color = LoomColors.TextMuted,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(LoomColors.BrandTint)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "#%06X".format(state.accentHex and 0xFFFFFFL),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = LoomColors.BrandPrimary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LOOM_ACCENT_PRESETS.forEach { preset ->
+                        val selected = (state.accentHex and 0xFFFFFFL) == (preset.argb and 0xFFFFFFL)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(LoomColors.BgWhite)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) preset.color else LoomColors.BorderSubtle,
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .clickable { onSetAccentHex(preset.argb) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.color),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = preset.name,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = LoomColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -118,6 +337,7 @@ fun SettingsScreen(
                             fontFamily = LoomDisplayFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp,
+                            color = LoomColors.TextPrimary,
                         )
                         Text(user?.email ?: "@${user?.username.orEmpty()}", fontSize = 12.5.sp, color = LoomColors.TextMuted)
                     }
@@ -179,7 +399,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Public Profile", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                    Text("Public Profile", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = LoomColors.TextPrimary)
                     Switch(
                         checked = isPublic,
                         onCheckedChange = { isPublic = it },
@@ -239,7 +459,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("YouTube Playback (Optional)", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                        Text("YouTube Playback (Optional)", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = LoomColors.TextPrimary)
                         Text(
                             text = if (state.ytConnected) "Connected for enhanced reliability" else "Works without login; link for extra stability",
                             fontSize = 12.sp,
@@ -323,7 +543,12 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(acc.provider.replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                            Text(
+                                text = acc.provider.replaceFirstChar { it.uppercase() },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = LoomColors.TextPrimary,
+                            )
                             Text(acc.email ?: "Linked", fontSize = 12.5.sp, color = LoomColors.TextMuted)
                         }
                     }
@@ -331,26 +556,46 @@ fun SettingsScreen(
             }
         }
 
-        // Connected Devices
-        if (state.connectDevices.isNotEmpty()) {
-            item {
-                SettingsCard(title = "Devices") {
-                    state.connectDevices.forEach { dev ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Devices, null, tint = LoomColors.TextSecondary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(dev.deviceName, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                                Text(dev.deviceType, fontSize = 11.5.sp, color = LoomColors.TextMuted)
-                            }
-                            if (dev.isActive) {
-                                Text("Active", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = LoomColors.Success)
-                            }
-                        }
+        // App Updates & Version
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(LoomColors.BgAlabaster)
+                    .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(14.dp))
+                    .clickable(enabled = !state.updateChecking && !state.updateDownloading, onClick = onCheckForUpdates)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = LoomColors.BrandPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = when {
+                                state.updateDownloading -> "Downloading update..."
+                                state.updateChecking -> "Checking for updates..."
+                                else -> "Check for Updates"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            color = LoomColors.TextPrimary,
+                            fontSize = 14.sp,
+                        )
                     }
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        fontSize = 12.sp,
+                        color = LoomColors.TextMuted,
+                    )
                 }
             }
         }

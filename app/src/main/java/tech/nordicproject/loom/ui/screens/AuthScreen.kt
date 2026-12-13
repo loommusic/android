@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,6 +91,7 @@ fun AuthScreen(
             Image(
                 painter = painterResource(R.drawable.ic_loom_logo),
                 contentDescription = "Loom",
+                colorFilter = ColorFilter.tint(LoomColors.BrandPrimary),
                 modifier = Modifier.size(44.dp),
             )
             Spacer(Modifier.width(10.dp))
@@ -208,6 +210,10 @@ fun AuthScreen(
             unfocusedBorderColor = LoomColors.BorderDefault,
             focusedContainerColor = LoomColors.BgAlabaster,
             unfocusedContainerColor = LoomColors.BgAlabaster,
+            focusedTextColor = LoomColors.TextPrimary,
+            unfocusedTextColor = LoomColors.TextPrimary,
+            focusedLabelColor = LoomColors.BrandPrimary,
+            unfocusedLabelColor = LoomColors.TextSecondary,
             cursorColor = LoomColors.BrandPrimary,
         )
 

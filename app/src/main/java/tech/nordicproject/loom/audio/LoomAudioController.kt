@@ -24,7 +24,7 @@ class LoomAudioController(
 ) {
     private var exoPlayer: ExoPlayer? = null
     private var controllerBound = false
-    private var pendingPlayFile: Pair<File, ApiTrack>? = null
+    private var pendingPlayFile: Triple<File, ApiTrack, Long>? = null
     private var pendingFx: AudioFxState = AudioFxState()
 
     private val _isPlaying = MutableStateFlow(false)
@@ -69,9 +69,9 @@ class LoomAudioController(
         exoPlayer = player
         player.addListener(playerListener)
         applyFx(pendingFx)
-        pendingPlayFile?.let { (file, track) ->
+        pendingPlayFile?.let { (file, track, startPos) ->
             pendingPlayFile = null
-            playFile(file, track)
+            playFile(file, track, startPos)
         }
     }
 
@@ -80,11 +80,11 @@ class LoomAudioController(
         exoPlayer = null
     }
 
-    fun playFile(file: File, track: ApiTrack) {
+    fun playFile(file: File, track: ApiTrack, startPositionMs: Long = 0L) {
         ensureServiceStarted()
         val p = exoPlayer
         if (p == null) {
-            pendingPlayFile = file to track
+            pendingPlayFile = Triple(file, track, startPositionMs)
             return
         }
         val metadata = MediaMetadata.Builder()
@@ -97,11 +97,20 @@ class LoomAudioController(
             .setUri(Uri.fromFile(file))
             .setMediaMetadata(metadata)
             .build()
-        p.setMediaItem(item)
+        p.setMediaItem(item, startPositionMs.coerceAtLeast(0L))
         p.prepare()
         applyFx(pendingFx)
         p.play()
         _isPlaying.value = true
+    }
+
+    fun play() {
+        exoPlayer?.play()
+        _isPlaying.value = true
+    }
+
+    fun setVolume(volume: Float) {
+        exoPlayer?.volume = volume.coerceIn(0f, 1f)
     }
 
     fun togglePlayPause(): Boolean {

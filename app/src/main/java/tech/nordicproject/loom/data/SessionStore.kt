@@ -40,8 +40,32 @@ class SessionStore(context: Context) {
         prefs.edit().remove(KEY_YT_AUTH).apply()
     }
 
+    fun loadDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, false)
+
+    fun saveDarkMode(dark: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_MODE, dark).apply()
+    }
+
+    fun loadAccentHex(): Long = prefs.getLong(KEY_ACCENT_HEX, DEFAULT_ACCENT_HEX)
+
+    fun saveAccentHex(argb: Long) {
+        prefs.edit().putLong(KEY_ACCENT_HEX, argb).apply()
+    }
+
+    fun loadOrCreateDeviceId(): String {
+        val existing = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.length >= 8 }
+        if (existing != null) return existing
+        val created = "mob-" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        return created
+    }
+
     companion object {
         private const val KEY_TOKEN = "session_token"
         private const val KEY_YT_AUTH = "youtube_auth"
+        private const val KEY_DARK_MODE = "appearance_dark_mode"
+        private const val KEY_ACCENT_HEX = "appearance_accent_hex"
+        private const val KEY_DEVICE_ID = "connect_device_id"
+        const val DEFAULT_ACCENT_HEX = 0xFFEE7D52L
     }
 }

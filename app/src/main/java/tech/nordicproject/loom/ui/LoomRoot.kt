@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -28,6 +29,8 @@ import androidx.core.view.WindowCompat
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LoomViewModel
 import tech.nordicproject.loom.ui.components.AddToPlaylistDialog
+import tech.nordicproject.loom.ui.components.AppUpdateBanner
+import tech.nordicproject.loom.ui.components.ConnectDeviceSheet
 import tech.nordicproject.loom.ui.components.EarlySkipYouTubeBanner
 import tech.nordicproject.loom.ui.components.FloatingMiniPlayer
 import tech.nordicproject.loom.ui.components.LoomBottomNavBar
@@ -60,7 +63,11 @@ fun LoomRoot(
 ) {
     val state by viewModel.state.collectAsState()
     val view = LocalView.current
-    val darkSystemBars = state.nowPlayingOpen || (state.visualOpen && !state.visualMode.isLightCanvas)
+    val darkSystemBars = when {
+        state.visualOpen -> !state.visualMode.isLightCanvas
+        state.nowPlayingOpen -> true
+        else -> state.darkMode
+    }
     SideEffect {
         val window = (view.context as? Activity)?.window
         if (window != null) {
@@ -216,6 +223,9 @@ fun LoomRoot(
                             onBack = { viewModel.goBack() },
                             onPickAvatar = onPickAvatar,
                             onSaveSettings = viewModel::saveSettings,
+                            onSetDarkMode = viewModel::setDarkMode,
+                            onSetAccentHex = viewModel::setAccentHex,
+                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                             onStartYouTubeConnect = viewModel::startYouTubeConnect,
                             onDisconnectYouTube = viewModel::disconnectYouTube,
                             onSignOut = viewModel::signOut,
@@ -256,9 +266,12 @@ fun LoomRoot(
                             positionMs = state.positionMs,
                             durationMs = state.durationMs,
                             hasActiveFx = state.fx.hasAnyActiveFx,
+                            remoteDeviceName = state.remoteTargetDeviceName,
+                            hasOtherDevices = state.connectDevices.size > 1,
                             onOpenNowPlaying = { viewModel.openNowPlaying(showLyrics = false) },
                             onTogglePlay = viewModel::togglePlayPause,
                             onNext = viewModel::playNext,
+                            onOpenConnect = { viewModel.setConnectSheetOpen(true) },
                             onOpenStudioTools = { viewModel.openStudioSheet() },
                         )
                     }
@@ -286,6 +299,7 @@ fun LoomRoot(
                         onToggleRepeat = viewModel::toggleRepeat,
                         onToggleLike = { state.currentTrack?.let(viewModel::toggleLike) },
                         onArtistClick = viewModel::openArtistByName,
+                        onOpenConnect = { viewModel.setConnectSheetOpen(true) },
                         onOpenQueue = { viewModel.setQueueSheetOpen(true) },
                         onOpenStudioTools = { viewModel.openStudioSheet() },
                     )
@@ -324,6 +338,17 @@ fun LoomRoot(
                         onSetEqBand = viewModel::setEqBand,
                         onResetEq = viewModel::resetEq,
                         onOpenVisualMode = viewModel::openVisualLyricsMode,
+                    )
+                }
+
+                if (state.connectSheetOpen) {
+                    ConnectDeviceSheet(
+                        devices = state.connectDevices,
+                        myDeviceId = state.myDeviceId,
+                        remoteTargetDeviceId = state.remoteTargetDeviceId,
+                        connectOnline = state.connectOnline,
+                        onSelectDevice = viewModel::selectConnectDevice,
+                        onDismiss = { viewModel.setConnectSheetOpen(false) },
                     )
                 }
 
@@ -384,6 +409,22 @@ fun LoomRoot(
                 }
             }
         }
+
+        // Auto-Update Banner (GitHub Releases APK auto-download & install)
+        AppUpdateBanner(
+            info = state.updateInfo,
+            downloading = state.updateDownloading,
+            progress = state.updateProgress,
+            apkReady = state.updateApkPath != null,
+            needsPermission = state.updateNeedsPermission,
+            dismissed = state.updateDismissed,
+            onInstallOrAllow = viewModel::installDownloadedUpdate,
+            onDismiss = viewModel::dismissUpdateBanner,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp),
+        )
 
         // Floating Toast Notification
         LoomToastOverlay(

@@ -34,7 +34,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
@@ -101,6 +103,7 @@ fun NowPlayingLyricsScreen(
     onToggleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
     onArtistClick: (String) -> Unit,
+    onOpenConnect: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenStudioTools: () -> Unit,
 ) {
@@ -379,7 +382,7 @@ fun NowPlayingLyricsScreen(
                 ) {
                     if (state.audioLoading) {
                         CircularProgressIndicator(
-                            color = LoomColors.TextPrimary,
+                            color = Color(0xFF111114),
                             strokeWidth = 2.5.dp,
                             modifier = Modifier.size(26.dp),
                         )
@@ -387,7 +390,7 @@ fun NowPlayingLyricsScreen(
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "Play/Pause",
-                            tint = LoomColors.TextPrimary,
+                            tint = Color(0xFF111114),
                             modifier = Modifier.size(34.dp),
                         )
                     }
@@ -407,7 +410,7 @@ fun NowPlayingLyricsScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Bottom utility row: Queue + Studio Tools quick bar
+            // Bottom utility row: Studio Tools • Connect Devices • Queue
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -418,23 +421,46 @@ fun NowPlayingLyricsScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White.copy(alpha = 0.12f))
                         .clickable(onClick = onOpenStudioTools)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Tune, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Studio Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+                val remoteName = state.remoteTargetDeviceName
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (remoteName != null) LoomColors.BrandPrimary
+                            else Color.White.copy(alpha = 0.12f)
+                        )
+                        .clickable(onClick = onOpenConnect)
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Devices, "Connect", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = remoteName?.substringBefore(" •") ?: "Devices",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White.copy(alpha = 0.12f))
                         .clickable(onClick = onOpenQueue)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text("Queue (${state.queue.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 }
             }

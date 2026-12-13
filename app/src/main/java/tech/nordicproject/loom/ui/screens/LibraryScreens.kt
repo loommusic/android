@@ -581,6 +581,11 @@ fun ImportPlaylistScreen(
             unfocusedBorderColor = LoomColors.BorderDefault,
             focusedContainerColor = LoomColors.BgAlabaster,
             unfocusedContainerColor = LoomColors.BgAlabaster,
+            focusedTextColor = LoomColors.TextPrimary,
+            unfocusedTextColor = LoomColors.TextPrimary,
+            focusedLabelColor = LoomColors.BrandPrimary,
+            unfocusedLabelColor = LoomColors.TextSecondary,
+            cursorColor = LoomColors.BrandPrimary,
         )
         OutlinedTextField(
             value = url,

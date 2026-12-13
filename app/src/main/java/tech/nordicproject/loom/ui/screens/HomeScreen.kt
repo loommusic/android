@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +104,7 @@ fun HomeScreen(
                     Image(
                         painter = painterResource(R.drawable.ic_loom_logo),
                         contentDescription = "Loom",
+                        colorFilter = ColorFilter.tint(LoomColors.BrandPrimary),
                         modifier = Modifier.size(34.dp),
                     )
                     Spacer(Modifier.width(9.dp))
@@ -145,7 +147,11 @@ fun HomeScreen(
                         .clip(shape)
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xF2FFFFFF), Color(0xE0FFF8F3), Color(0xCCFFEFE4))
+                                if (LoomColors.IsDark) {
+                                    listOf(Color(0xF214141C), Color(0xE01A1924), Color(0xCC241C24))
+                                } else {
+                                    listOf(Color(0xF2FFFFFF), Color(0xE0FFF8F3), Color(0xCCFFEFE4))
+                                }
                             )
                         ),
                 )

@@ -348,11 +348,12 @@ fun DomedPrimarySurface(
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
+    val topHighlight = androidx.compose.ui.graphics.lerp(LoomColors.BrandPrimary, Color.White, 0.22f)
     val base = modifier
         .clip(shape)
         .background(
             Brush.verticalGradient(
-                listOf(Color(0xFFF58F66), LoomColors.BrandPrimary, Color(0xFFDC683D))
+                listOf(topHighlight, LoomColors.BrandPrimary, LoomColors.BrandHover)
             )
         )
         .border(1.dp, Color.White.copy(alpha = 0.28f), shape)

@@ -32,7 +32,10 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,7 +65,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tech.nordicproject.loom.data.ApiConnectDevice
 import tech.nordicproject.loom.data.ApiTrack
+import tech.nordicproject.loom.data.AppUpdateInfo
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.ToastMessage
 import tech.nordicproject.loom.ui.theme.LoomColors
@@ -76,9 +82,12 @@ fun FloatingMiniPlayer(
     positionMs: Long,
     durationMs: Long,
     hasActiveFx: Boolean,
+    remoteDeviceName: String?,
+    hasOtherDevices: Boolean,
     onOpenNowPlaying: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    onOpenConnect: () -> Unit,
     onOpenStudioTools: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -89,7 +98,7 @@ fun FloatingMiniPlayer(
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .shadow(14.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x28111114), spotColor = Color(0x28111114)),
         shape = RoundedCornerShape(18.dp),
-        color = LoomColors.BgWhite,
+        color = if (LoomColors.IsDark) LoomColors.BgAlabaster else LoomColors.BgWhite,
         border = androidx.compose.foundation.BorderStroke(1.dp, LoomColors.BorderDefault),
     ) {
         Column(modifier = Modifier.clickable(onClick = onOpenNowPlaying)) {
@@ -120,7 +129,19 @@ fun FloatingMiniPlayer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onOpenStudioTools, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onOpenConnect, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Devices,
+                        contentDescription = "Connect to a device",
+                        tint = when {
+                            remoteDeviceName != null -> LoomColors.BrandPrimary
+                            hasOtherDevices -> LoomColors.Success
+                            else -> LoomColors.TextSecondary
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                IconButton(onClick = onOpenStudioTools, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Studio Tools",
@@ -168,6 +189,43 @@ fun FloatingMiniPlayer(
                 color = LoomColors.BrandPrimary,
                 trackColor = LoomColors.BgSubtle,
             )
+            if (remoteDeviceName != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LoomColors.BrandPrimary)
+                        .clickable(onClick = onOpenConnect)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Devices,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Listening on $remoteDeviceName",
+                            fontFamily = LoomUiFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = "Switch",
+                        fontFamily = LoomUiFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.9f),
+                    )
+                }
+            }
         }
     }
 }
@@ -424,6 +482,300 @@ fun EarlySkipYouTubeBanner(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConnectDeviceSheet(
+    devices: List<ApiConnectDevice>,
+    myDeviceId: String,
+    remoteTargetDeviceId: String?,
+    connectOnline: Boolean,
+    onSelectDevice: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val thisIsActive = remoteTargetDeviceId == null
+    val otherDevices = devices.filter { it.deviceId != myDeviceId }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = LoomColors.BgWhite,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Devices,
+                        contentDescription = null,
+                        tint = LoomColors.BrandPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        text = "Connect to a device",
+                        fontFamily = LoomDisplayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        color = LoomColors.TextPrimary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(if (connectOnline) LoomColors.Success else LoomColors.TextMuted),
+                )
+            }
+
+            // Current Device (This Phone)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (thisIsActive) LoomColors.BrandTint else LoomColors.BgAlabaster)
+                    .border(
+                        width = 1.dp,
+                        color = if (thisIsActive) LoomColors.BrandPrimary else LoomColors.BorderSubtle,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    .clickable { onSelectDevice(myDeviceId) }
+                    .padding(13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (thisIsActive) LoomColors.BrandPrimary else LoomColors.BgSubtle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Smartphone,
+                        contentDescription = null,
+                        tint = if (thisIsActive) Color.White else LoomColors.TextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "This phone",
+                        fontFamily = LoomUiFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.5.sp,
+                        color = if (thisIsActive) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                    )
+                    Text(
+                        text = if (thisIsActive) "Active playback device" else "Tap to switch playback here",
+                        fontFamily = LoomUiFont,
+                        fontSize = 12.sp,
+                        color = LoomColors.TextMuted,
+                    )
+                }
+                if (thisIsActive) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Active",
+                        tint = LoomColors.BrandPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = "SELECT ANOTHER DEVICE",
+                fontFamily = LoomUiFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = LoomColors.TextMuted,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+
+            if (otherDevices.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(LoomColors.BgAlabaster)
+                        .padding(14.dp),
+                ) {
+                    Text(
+                        text = "Open Loom on your PC or another device with the same account to stream and control playback from here.",
+                        fontFamily = LoomUiFont,
+                        fontSize = 12.5.sp,
+                        color = LoomColors.TextMuted,
+                    )
+                }
+            } else {
+                otherDevices.forEach { dev ->
+                    val selected = remoteTargetDeviceId == dev.deviceId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) LoomColors.BrandTint else LoomColors.BgAlabaster)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) LoomColors.BrandPrimary else LoomColors.BorderSubtle,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            .clickable { onSelectDevice(dev.deviceId) }
+                            .padding(13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) LoomColors.BrandPrimary else LoomColors.BgSubtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (dev.deviceType == "desktop") Icons.Rounded.Computer else Icons.Rounded.Smartphone,
+                                contentDescription = null,
+                                tint = if (selected) Color.White else LoomColors.TextSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = dev.deviceName,
+                                fontFamily = LoomUiFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = if (selected) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (selected) "Listening here" else dev.deviceType,
+                                fontFamily = LoomUiFont,
+                                fontSize = 12.sp,
+                                color = LoomColors.TextMuted,
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Active",
+                                tint = LoomColors.BrandPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppUpdateBanner(
+    info: AppUpdateInfo?,
+    downloading: Boolean,
+    progress: Float,
+    apkReady: Boolean,
+    needsPermission: Boolean,
+    dismissed: Boolean,
+    onInstallOrAllow: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val visible = info != null && !dismissed
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
+        modifier = modifier,
+    ) {
+        if (info != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .shadow(14.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(LoomColors.BgWhite)
+                    .border(1.dp, LoomColors.BrandPrimary, RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (downloading) {
+                                "Downloading Loom v${info.version}..."
+                            } else {
+                                "Loom v${info.version} ready"
+                            },
+                            fontFamily = LoomDisplayFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp,
+                            color = LoomColors.TextPrimary,
+                        )
+                        Text(
+                            text = when {
+                                downloading -> "${(progress * 100).toInt()}% downloaded"
+                                needsPermission -> "Allow unknown app installs to finish updating."
+                                else -> info.releaseNotes.ifBlank { "Tap Install to update Loom." }
+                            },
+                            fontFamily = LoomUiFont,
+                            fontSize = 12.sp,
+                            color = LoomColors.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, "Dismiss", tint = LoomColors.TextMuted, modifier = Modifier.size(16.dp))
+                    }
+                }
+                if (downloading) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape),
+                        color = LoomColors.BrandPrimary,
+                        trackColor = LoomColors.BgSubtle,
+                    )
+                } else if (apkReady) {
+                    DomedPrimarySurface(
+                        radius = 11.dp,
+                        onClick = onInstallOrAllow,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (needsPermission) "Allow Permission & Install" else "Install Update",
+                            fontFamily = LoomUiFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun LoomToastOverlay(
     toast: ToastMessage?,
@@ -440,7 +792,8 @@ fun LoomToastOverlay(
                 modifier = Modifier
                     .shadow(12.dp, RoundedCornerShape(14.dp))
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (toast.isError) LoomColors.Danger else LoomColors.TextPrimary)
+                    .background(if (toast.isError) LoomColors.Danger else Color(0xFF1A1A24))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

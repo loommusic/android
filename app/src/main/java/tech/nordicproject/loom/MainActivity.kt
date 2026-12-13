@@ -13,6 +13,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import tech.nordicproject.loom.state.LoomViewModel
 import tech.nordicproject.loom.ui.LoomRoot
@@ -61,7 +63,11 @@ class MainActivity : ComponentActivity() {
         handleDeepLink(intent)
 
         setContent {
-            LoomTheme {
+            val uiState by viewModel.state.collectAsState()
+            LoomTheme(
+                darkTheme = uiState.darkMode,
+                accentHex = uiState.accentHex,
+            ) {
                 BackHandler(enabled = true) {
                     if (!viewModel.goBack()) {
                         finish()
@@ -78,6 +84,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.resumePendingUpdateInstall()
     }
 
     override fun onNewIntent(intent: Intent) {

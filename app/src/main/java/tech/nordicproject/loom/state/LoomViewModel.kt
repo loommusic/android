@@ -19,14 +19,24 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import tech.nordicproject.loom.BuildConfig
 import tech.nordicproject.loom.LoomApp
 import tech.nordicproject.loom.audio.EqPreset
 import tech.nordicproject.loom.data.*
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -133,9 +143,16 @@ data class LoomUiState(
     val wrapped: ApiWrapped? = null,
     val wrappedLoading: Boolean = false,
 
-    // Settings & Connected Accounts
+    // Settings, Appearance & Loom Connect
+    val darkMode: Boolean = false,
+    val accentHex: Long = SessionStore.DEFAULT_ACCENT_HEX,
     val oauthAccounts: List<ApiOAuthAccount> = emptyList(),
     val connectDevices: List<ApiConnectDevice> = emptyList(),
+    val connectOnline: Boolean = false,
+    val myDeviceId: String = "",
+    val remoteTargetDeviceId: String? = null,
+    val connectSheetOpen: Boolean = false,
+    val remotePlayback: ConnectPlaybackState? = null,
     val settingsSaving: Boolean = false,
     val avatarUploading: Boolean = false,
     val ytConnected: Boolean = false,
@@ -172,11 +189,25 @@ data class LoomUiState(
     val playlistPickerTarget: ApiTrack? = null,
     val createPlaylistDialogOpen: Boolean = false,
 
+    // Auto-Updater (GitHub Releases)
+    val updateInfo: AppUpdateInfo? = null,
+    val updateChecking: Boolean = false,
+    val updateDownloading: Boolean = false,
+    val updateProgress: Float = 0f,
+    val updateApkPath: String? = null,
+    val updateNeedsPermission: Boolean = false,
+    val updateDismissed: Boolean = false,
+
     // Toast
     val toast: ToastMessage? = null,
 ) {
     val currentPage: AppPage get() = navStack.lastOrNull() ?: AppPage.Home
     val canGoBack: Boolean get() = navStack.size > 1
+    val remoteTargetDeviceName: String?
+        get() {
+            val tid = remoteTargetDeviceId ?: return null
+            return connectDevices.firstOrNull { it.deviceId == tid }?.deviceName ?: "Another device"
+        }
 }
 
 class LoomViewModel(application: Application) : AndroidViewModel(application) {
@@ -186,20 +217,33 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     private val store = app.sessionStore
     private val audio = app.audioController
 
+    private val myDeviceId: String = store.loadOrCreateDeviceId()
+
     private val _state = MutableStateFlow(
         LoomUiState(
             ytConnected = store.isYouTubeConnected(),
+            darkMode = store.loadDarkMode(),
+            accentHex = store.loadAccentHex(),
+            myDeviceId = myDeviceId,
         )
     )
     val state: StateFlow<LoomUiState> = _state.asStateFlow()
 
+    private val connectJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
     private val videoIdCache = mutableMapOf<String, String>()
     private var playRequestId = 0L
     private var lyricsRequestId = 0L
     private var pendingVisualMode: VisualLyricsMode? = null
+    private var pendingSeekAfterLoadMs: Long? = null
     private var toastJob: Job? = null
     private var ytPollJob: Job? = null
     private var importPollJob: Job? = null
+    private var connectClient: LoomConnectClient? = null
+    private var connectCollectJob: Job? = null
+    private var lastConnectSyncMs: Long = 0L
 
     init {
         audio.onTrackEnded = { handleTrackEnded() }
@@ -223,10 +267,22 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive) {
                 val st = _state.value
                 val fast = st.nowPlayingOpen || st.visualOpen
-                if (st.isPlaying && audio.hasLoadedMedia()) {
+                if (st.isPlaying && st.remoteTargetDeviceId != null) {
+                    val step = if (fast) 16L else 120L
+                    val nextPos = (st.positionMs + step).let { p ->
+                        if (st.durationMs > 0L) p.coerceAtMost(st.durationMs) else p
+                    }
+                    if (nextPos != st.positionMs) {
+                        _state.update { it.copy(positionMs = nextPos) }
+                    }
+                } else if (st.isPlaying && audio.hasLoadedMedia()) {
                     val pos = audio.currentPositionMs()
                     if (pos != st.positionMs) {
                         _state.update { it.copy(positionMs = pos) }
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    if (st.connectOnline && nowMs - lastConnectSyncMs >= 2_000L) {
+                        broadcastConnectState()
                     }
                 }
                 delay(if (fast) 16L else 120L)
@@ -234,6 +290,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         restoreSessionOnStartup()
+        checkForUpdates(manual = false)
     }
 
     // ─── Startup & Auth ─────────────────────────────────────────────────────
@@ -413,14 +470,449 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         val tok = _state.value.token
+        stopConnectClient()
         audio.stop()
         viewModelScope.launch {
             if (tok != null) api.logoutRemote(tok) else store.clearToken()
             _state.value = LoomUiState(
                 splashActive = false,
                 ytConnected = store.isYouTubeConnected(),
+                darkMode = store.loadDarkMode(),
+                accentHex = store.loadAccentHex(),
+                myDeviceId = myDeviceId,
             )
         }
+    }
+
+    // ─── Appearance & Loom Connect ──────────────────────────────────────────
+
+    fun setDarkMode(dark: Boolean) {
+        store.saveDarkMode(dark)
+        _state.update { it.copy(darkMode = dark) }
+    }
+
+    fun setAccentHex(argb: Long) {
+        store.saveAccentHex(argb)
+        _state.update { it.copy(accentHex = argb) }
+    }
+
+    // ─── Auto-Updater (GitHub Releases + FileProvider) ──────────────────────
+
+    fun checkForUpdates(manual: Boolean = false) {
+        val st = _state.value
+        if (st.updateChecking || st.updateDownloading) return
+        _state.update {
+            it.copy(
+                updateChecking = true,
+                updateDismissed = if (manual) false else it.updateDismissed,
+            )
+        }
+        viewModelScope.launch {
+            val res = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+            res.fold(
+                onSuccess = { info ->
+                    _state.update { it.copy(updateChecking = false) }
+                    if (info != null) {
+                        _state.update {
+                            it.copy(
+                                updateInfo = info,
+                                updateDismissed = false,
+                                updateNeedsPermission = false,
+                            )
+                        }
+                        downloadAndInstallUpdate(info)
+                    } else if (manual) {
+                        showToast("You're up to date (v${BuildConfig.VERSION_NAME})")
+                    }
+                },
+                onFailure = { err ->
+                    _state.update { it.copy(updateChecking = false) }
+                    if (manual) {
+                        showToast(err.message ?: "Could not check for updates.", isError = true)
+                    }
+                },
+            )
+        }
+    }
+
+    private fun downloadAndInstallUpdate(info: AppUpdateInfo) {
+        if (_state.value.updateDownloading) return
+        _state.update {
+            it.copy(
+                updateDownloading = true,
+                updateProgress = 0f,
+                updateApkPath = null,
+                updateNeedsPermission = false,
+            )
+        }
+        viewModelScope.launch {
+            val res = AppUpdater.downloadApk(
+                context = app,
+                info = info,
+                currentVersion = BuildConfig.VERSION_NAME,
+                onProgress = { p ->
+                    _state.update { it.copy(updateProgress = p) }
+                },
+            )
+            res.fold(
+                onSuccess = { apkFile ->
+                    _state.update {
+                        it.copy(
+                            updateDownloading = false,
+                            updateProgress = 1f,
+                            updateApkPath = apkFile.absolutePath,
+                        )
+                    }
+                    triggerApkInstall(apkFile)
+                },
+                onFailure = { err ->
+                    _state.update { it.copy(updateDownloading = false) }
+                    showToast(err.message ?: "Update download failed.", isError = true)
+                },
+            )
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val path = _state.value.updateApkPath ?: return
+        val file = File(path)
+        if (!file.exists()) {
+            _state.value.updateInfo?.let { downloadAndInstallUpdate(it) }
+            return
+        }
+        if (!AppUpdater.canInstallPackages(app)) {
+            _state.update { it.copy(updateNeedsPermission = true) }
+            AppUpdater.openInstallPermissionSettings(app)
+            return
+        }
+        _state.update { it.copy(updateNeedsPermission = false) }
+        runCatching { AppUpdater.installApk(app, file) }.onFailure { err ->
+            showToast(err.message ?: "Failed to open installer.", isError = true)
+        }
+    }
+
+    private fun triggerApkInstall(file: File) {
+        if (AppUpdater.canInstallPackages(app)) {
+            _state.update { it.copy(updateNeedsPermission = false) }
+            runCatching { AppUpdater.installApk(app, file) }.onFailure { err ->
+                showToast(err.message ?: "Failed to open installer.", isError = true)
+            }
+        } else {
+            _state.update { it.copy(updateNeedsPermission = true, updateDismissed = false) }
+        }
+    }
+
+    fun resumePendingUpdateInstall() {
+        val st = _state.value
+        val path = st.updateApkPath ?: return
+        if (st.updateNeedsPermission && AppUpdater.canInstallPackages(app)) {
+            val file = File(path)
+            if (file.exists()) {
+                _state.update { it.copy(updateNeedsPermission = false) }
+                runCatching { AppUpdater.installApk(app, file) }
+            }
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _state.update { it.copy(updateDismissed = true) }
+    }
+
+    private fun startConnectClient(token: String) {
+        stopConnectClient()
+        val client = LoomConnectClient(token = token, deviceId = myDeviceId)
+        connectClient = client
+        connectCollectJob = viewModelScope.launch {
+            client.events.collect { ev ->
+                handleConnectEvent(ev)
+            }
+        }
+        client.start()
+    }
+
+    private fun stopConnectClient() {
+        connectCollectJob?.cancel()
+        connectCollectJob = null
+        connectClient?.shutdown()
+        connectClient = null
+        _state.update { it.copy(connectOnline = false, remotePlayback = null) }
+    }
+
+    fun setConnectSheetOpen(open: Boolean) {
+        _state.update { it.copy(connectSheetOpen = open) }
+        if (open) {
+            refreshConnectDevices()
+        }
+    }
+
+    fun broadcastConnectState() {
+        val st = _state.value
+        if (st.remoteTargetDeviceId != null) return
+        val client = connectClient ?: return
+        val dur = st.durationMs.takeIf { it > 0L } ?: st.currentTrack?.durationMs ?: 0L
+        client.sendStateSync(
+            ConnectPlaybackState(
+                track = st.currentTrack,
+                isPlaying = st.isPlaying,
+                positionMs = st.positionMs,
+                durationMs = dur,
+                volume = 1.0f,
+                shuffle = st.shuffle,
+                repeat = st.repeat,
+            )
+        )
+        lastConnectSyncMs = System.currentTimeMillis()
+    }
+
+    fun refreshConnectDevices() {
+        val tok = _state.value.token ?: return
+        viewModelScope.launch {
+            api.fetchConnectDevices(tok).onSuccess { devs ->
+                _state.update { it.copy(connectDevices = devs) }
+            }
+        }
+    }
+
+    fun selectConnectDevice(targetDeviceId: String) {
+        val tok = _state.value.token ?: return
+        _state.update { it.copy(connectSheetOpen = false) }
+
+        if (targetDeviceId == myDeviceId) {
+            val wasRemote = _state.value.remoteTargetDeviceId != null
+            _state.update { it.copy(remoteTargetDeviceId = null) }
+            viewModelScope.launch {
+                api.transferConnectPlayback(tok, myDeviceId, play = true)
+            }
+            if (wasRemote) {
+                val rp = _state.value.remotePlayback
+                val resumeTrack = rp?.track ?: _state.value.currentTrack
+                val resumePos = rp?.positionMs ?: _state.value.positionMs
+                if (resumeTrack != null) {
+                    val sameLoaded = audio.hasLoadedMedia() && _state.value.currentTrack?.id == resumeTrack.id
+                    if (sameLoaded) {
+                        audio.seekTo(resumePos)
+                        _state.update { it.copy(positionMs = resumePos, isPlaying = true) }
+                        audio.play()
+                        broadcastConnectState()
+                    } else {
+                        pendingSeekAfterLoadMs = resumePos
+                        playTrackLocal(resumeTrack)
+                    }
+                    showToast("Listening on this phone")
+                }
+            }
+            return
+        }
+
+        // Switching playback TO another device (e.g. Loom Desktop PC)!
+        val st = _state.value
+        val outgoingTrack = st.currentTrack
+        val outgoingPos = st.positionMs
+        val outgoingQueue = st.queue.take(25)
+        val targetName = st.connectDevices.firstOrNull { it.deviceId == targetDeviceId }?.deviceName ?: "device"
+
+        // 1. Pause local audio immediately
+        if (st.isPlaying || audio.hasLoadedMedia()) {
+            audio.pause()
+        }
+
+        // 2. Enter Remote Controller Mode for targetDeviceId
+        _state.update {
+            it.copy(
+                remoteTargetDeviceId = targetDeviceId,
+                isPlaying = outgoingTrack != null,
+            )
+        }
+
+        // 3. Push current track + exact position + queue directly via WS so target starts streaming immediately!
+        if (outgoingTrack != null) {
+            val payload = buildJsonObject {
+                put("track", connectJson.encodeToJsonElement(outgoingTrack))
+                put("queue", connectJson.encodeToJsonElement(outgoingQueue))
+                put("positionMs", outgoingPos)
+                put("play", true)
+            }
+            sendConnectCommand(targetDeviceId, "play_track", payload)
+        }
+
+        // 4. Notify server to mark target as active device
+        viewModelScope.launch {
+            api.transferConnectPlayback(tok, targetDeviceId, play = true)
+        }
+        showToast("Listening on $targetName")
+    }
+
+    fun sendConnectCommand(
+        targetDeviceId: String,
+        command: String,
+        payload: JsonObject = buildJsonObject {},
+    ) {
+        val client = connectClient
+        if (client != null && _state.value.connectOnline) {
+            client.sendCommand(targetDeviceId, command, payload)
+        } else {
+            val tok = _state.value.token ?: return
+            viewModelScope.launch {
+                api.sendConnectCommand(tok, targetDeviceId, command, payload)
+            }
+        }
+    }
+
+    private fun handleConnectEvent(ev: ConnectEvent) {
+        when (ev) {
+            ConnectEvent.Connected -> {
+                _state.update { it.copy(connectOnline = true) }
+                if (_state.value.currentTrack != null) {
+                    broadcastConnectState()
+                }
+            }
+
+            ConnectEvent.Disconnected -> {
+                _state.update { it.copy(connectOnline = false) }
+            }
+
+            is ConnectEvent.DevicesUpdated -> {
+                val activeRemote = _state.value.remoteTargetDeviceId
+                if (activeRemote != null && ev.devices.none { it.deviceId == activeRemote }) {
+                    _state.update {
+                        it.copy(
+                            connectDevices = ev.devices,
+                            remoteTargetDeviceId = null,
+                            isPlaying = false,
+                        )
+                    }
+                    showToast("Remote device disconnected")
+                } else {
+                    _state.update { it.copy(connectDevices = ev.devices) }
+                }
+            }
+
+            is ConnectEvent.StateSync -> {
+                val st = _state.value
+                if (st.remoteTargetDeviceId == ev.fromDeviceId) {
+                    val remTrack = ev.state.track
+                    val trackChanged = remTrack != null && st.currentTrack?.id != remTrack.id
+                    _state.update { cur ->
+                        cur.copy(
+                            remotePlayback = ev.state,
+                            currentTrack = remTrack ?: cur.currentTrack,
+                            isPlaying = ev.state.isPlaying,
+                            positionMs = ev.state.positionMs,
+                            durationMs = ev.state.durationMs.takeIf { it > 0L }
+                                ?: remTrack?.durationMs ?: cur.durationMs,
+                            shuffle = ev.state.shuffle,
+                            repeat = ev.state.repeat,
+                        )
+                    }
+                    if (trackChanged && remTrack != null) {
+                        fetchLyricsFor(remTrack)
+                    }
+                } else {
+                    _state.update { it.copy(remotePlayback = ev.state) }
+                }
+            }
+
+            is ConnectEvent.TransferPlayback -> {
+                if (ev.devices.isNotEmpty()) {
+                    _state.update { it.copy(connectDevices = ev.devices) }
+                }
+                if (ev.targetDeviceId == myDeviceId) {
+                    _state.update { it.copy(remoteTargetDeviceId = null) }
+                    if (!_state.value.audioLoading) {
+                        val rp = _state.value.remotePlayback
+                        val remoteTrack = rp?.track
+                        if (remoteTrack != null) {
+                            val sameTrack = _state.value.currentTrack?.id == remoteTrack.id
+                            if (sameTrack && audio.hasLoadedMedia()) {
+                                audio.seekTo(rp.positionMs)
+                                _state.update { it.copy(positionMs = rp.positionMs) }
+                                if (ev.play && !_state.value.isPlaying) {
+                                    audio.play()
+                                }
+                                broadcastConnectState()
+                            } else {
+                                pendingSeekAfterLoadMs = rp.positionMs
+                                playTrackLocal(remoteTrack)
+                            }
+                            showToast("Playback transferred here")
+                        } else if (ev.play && !_state.value.isPlaying) {
+                            togglePlayPause()
+                        }
+                    }
+                } else {
+                    if (_state.value.isPlaying) {
+                        audio.pause()
+                    }
+                    _state.update {
+                        it.copy(
+                            remoteTargetDeviceId = ev.targetDeviceId,
+                            isPlaying = ev.play,
+                        )
+                    }
+                }
+            }
+
+            is ConnectEvent.Command -> {
+                when (ev.command) {
+                    "play_track" -> {
+                        _state.update { it.copy(remoteTargetDeviceId = null) }
+                        val trackEl = ev.payload["track"] ?: return
+                        val track = runCatching {
+                            connectJson.decodeFromJsonElement<ApiTrack>(trackEl)
+                        }.getOrNull() ?: return
+                        val queue = ev.payload["queue"]?.let { qEl ->
+                            runCatching { connectJson.decodeFromJsonElement<List<ApiTrack>>(qEl) }.getOrNull()
+                        }
+                        val posMs = ev.payload["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L
+                        pendingSeekAfterLoadMs = if (posMs > 1200L) posMs else null
+                        playTrackLocal(track, queue)
+                    }
+                    "play" -> {
+                        _state.update { it.copy(remoteTargetDeviceId = null) }
+                        if (!_state.value.isPlaying) togglePlayPause()
+                    }
+                    "pause" -> {
+                        if (_state.value.isPlaying) {
+                            audio.pause()
+                            _state.update { it.copy(isPlaying = false) }
+                            broadcastConnectState()
+                        }
+                    }
+                    "next" -> {
+                        _state.update { it.copy(remoteTargetDeviceId = null) }
+                        playNext()
+                    }
+                    "prev" -> {
+                        _state.update { it.copy(remoteTargetDeviceId = null) }
+                        playPrev()
+                    }
+                    "seek" -> {
+                        val ms = ev.payload["positionMs"]?.jsonPrimitive?.longOrNull ?: return
+                        seekTo(ms)
+                    }
+                    "volume" -> {
+                        val vol = ev.payload["volume"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return
+                        audio.setVolume(vol)
+                        broadcastConnectState()
+                    }
+                    "shuffle" -> {
+                        val enabled = ev.payload["enabled"]?.jsonPrimitive?.booleanOrNull ?: !_state.value.shuffle
+                        _state.update { it.copy(shuffle = enabled) }
+                        broadcastConnectState()
+                    }
+                    "repeat" -> {
+                        val enabled = ev.payload["enabled"]?.jsonPrimitive?.booleanOrNull ?: !_state.value.repeat
+                        _state.update { it.copy(repeat = enabled) }
+                        broadcastConnectState()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        stopConnectClient()
+        super.onCleared()
     }
 
     // ─── Initial Hydration (Home, Playlists, Likes, History, Recommendations) ─
@@ -431,6 +923,9 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun hydrateInitialData(token: String, revealAfter: Boolean) {
+        if (connectClient == null) {
+            startConnectClient(token)
+        }
         viewModelScope.launch {
             coroutineScope {
                 val plDef = async { api.fetchPlaylists(token).getOrDefault(emptyList()) }
@@ -707,6 +1202,34 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playTrack(track: ApiTrack, newQueue: List<ApiTrack>? = null) {
+        val remoteTarget = _state.value.remoteTargetDeviceId
+        if (remoteTarget != null) {
+            val sendQueue = (newQueue ?: _state.value.queue).take(25)
+            _state.update { st ->
+                st.copy(
+                    currentTrack = track,
+                    queue = newQueue ?: st.queue,
+                    isPlaying = true,
+                    positionMs = 0L,
+                    durationMs = track.durationMs,
+                    currentLyrics = null,
+                    lyricsError = null,
+                )
+            }
+            fetchLyricsFor(track)
+            val payload = buildJsonObject {
+                put("track", connectJson.encodeToJsonElement(track))
+                put("queue", connectJson.encodeToJsonElement(sendQueue))
+                put("positionMs", 0L)
+                put("play", true)
+            }
+            sendConnectCommand(remoteTarget, "play_track", payload)
+            return
+        }
+        playTrackLocal(track, newQueue)
+    }
+
+    private fun playTrackLocal(track: ApiTrack, newQueue: List<ApiTrack>? = null) {
         val token = _state.value.token ?: return
         playRequestId++
         val reqId = playRequestId
@@ -761,7 +1284,12 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                             durationMs = if (st.durationMs <= 0L && cached.durationMs > 0L) cached.durationMs else st.durationMs,
                         )
                     }
-                    audio.playFile(cached.file, track)
+                    val resumePos = pendingSeekAfterLoadMs?.also { pendingSeekAfterLoadMs = null } ?: 0L
+                    audio.playFile(cached.file, track, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
+                    if (resumePos > 1200L) {
+                        _state.update { it.copy(positionMs = resumePos) }
+                    }
+                    broadcastConnectState()
                     if (!track.id.startsWith("yt:")) {
                         launch { api.recordHistory(token, track, 15_000L) }
                     }
@@ -775,7 +1303,12 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                             val file = yt.downloadDirectUrlToFile(track.id, srv.url, srv.headers).getOrNull()
                             if (file != null && playRequestId == reqId) {
                                 _state.update { it.copy(audioLoading = false) }
-                                audio.playFile(file, track)
+                                val resumePos = pendingSeekAfterLoadMs?.also { pendingSeekAfterLoadMs = null } ?: 0L
+                                audio.playFile(file, track, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
+                                if (resumePos > 1200L) {
+                                    _state.update { it.copy(positionMs = resumePos) }
+                                }
+                                broadcastConnectState()
                                 launch { api.recordHistory(token, track, 15_000L) }
                                 return@launch
                             }
@@ -813,19 +1346,41 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePlayPause() {
-        if (!audio.hasLoadedMedia()) {
-            _state.value.currentTrack?.let { playTrack(it) }
+        val remoteTarget = _state.value.remoteTargetDeviceId
+        if (remoteTarget != null) {
+            val nextPlaying = !_state.value.isPlaying
+            _state.update { it.copy(isPlaying = nextPlaying) }
+            sendConnectCommand(remoteTarget, if (nextPlaying) "play" else "pause")
             return
         }
-        audio.togglePlayPause()
+        if (!audio.hasLoadedMedia()) {
+            _state.value.currentTrack?.let { playTrackLocal(it) }
+            return
+        }
+        val playing = audio.togglePlayPause()
+        _state.update { it.copy(isPlaying = playing) }
+        broadcastConnectState()
     }
 
     fun seekTo(ms: Long) {
-        audio.seekTo(ms)
-        _state.update { it.copy(positionMs = ms.coerceAtLeast(0L)) }
+        val clamped = ms.coerceAtLeast(0L)
+        val remoteTarget = _state.value.remoteTargetDeviceId
+        if (remoteTarget != null) {
+            _state.update { it.copy(positionMs = clamped) }
+            sendConnectCommand(remoteTarget, "seek", buildJsonObject { put("positionMs", clamped) })
+            return
+        }
+        audio.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
+        broadcastConnectState()
     }
 
     fun playNext() {
+        val remoteTarget = _state.value.remoteTargetDeviceId
+        if (remoteTarget != null) {
+            sendConnectCommand(remoteTarget, "next")
+            return
+        }
         val st = _state.value
         if (st.queue.isEmpty()) return
         val curIdx = st.currentTrack?.let { c -> st.queue.indexOfFirst { it.id == c.id } } ?: -1
@@ -834,10 +1389,15 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             (curIdx + 1) % st.queue.size
         }
-        playTrack(st.queue[nextIdx])
+        playTrackLocal(st.queue[nextIdx])
     }
 
     fun playPrev() {
+        val remoteTarget = _state.value.remoteTargetDeviceId
+        if (remoteTarget != null) {
+            sendConnectCommand(remoteTarget, "prev")
+            return
+        }
         if (_state.value.positionMs > 3_500L) {
             seekTo(0L)
             return
@@ -846,15 +1406,29 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         if (st.queue.isEmpty()) return
         val curIdx = st.currentTrack?.let { c -> st.queue.indexOfFirst { it.id == c.id } } ?: 0
         val prevIdx = if (curIdx <= 0) st.queue.lastIndex else curIdx - 1
-        playTrack(st.queue[prevIdx])
+        playTrackLocal(st.queue[prevIdx])
     }
 
     fun toggleShuffle() {
-        _state.update { it.copy(shuffle = !it.shuffle) }
+        val next = !_state.value.shuffle
+        _state.update { it.copy(shuffle = next) }
+        val remoteTarget = _state.value.remoteTargetDeviceId
+        if (remoteTarget != null) {
+            sendConnectCommand(remoteTarget, "shuffle", buildJsonObject { put("enabled", next) })
+        } else {
+            broadcastConnectState()
+        }
     }
 
     fun toggleRepeat() {
-        _state.update { it.copy(repeat = !it.repeat) }
+        val next = !_state.value.repeat
+        _state.update { it.copy(repeat = next) }
+        val remoteTarget = _state.value.remoteTargetDeviceId
+        if (remoteTarget != null) {
+            sendConnectCommand(remoteTarget, "repeat", buildJsonObject { put("enabled", next) })
+        } else {
+            broadcastConnectState()
+        }
     }
 
     fun queuePlayNext(track: ApiTrack) {
