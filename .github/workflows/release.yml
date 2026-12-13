@@ -24,8 +24,13 @@ jobs:
     name: Build & Publish Android APK Release
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth=1 --branch "${{ github.ref_name }}" "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git config --global --add safe.directory "$PWD"
 
       - name: Resolve version, versionCode & tag
         id: ver

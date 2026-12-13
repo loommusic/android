@@ -15,8 +15,14 @@ jobs:
     name: Build Android APK (Kotlin + Compose)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REF="${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}"
+          git clone --depth=1 --branch "$REF" "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git config --global --add safe.directory "$PWD"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
