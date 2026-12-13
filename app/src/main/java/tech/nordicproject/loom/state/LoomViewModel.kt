@@ -1,0 +1,1503 @@
+package tech.nordicproject.loom.state
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import tech.nordicproject.loom.LoomApp
+import tech.nordicproject.loom.audio.EqPreset
+import tech.nordicproject.loom.data.*
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URLEncoder
+
+sealed class AppPage {
+    data object Home : AppPage()
+    data object Search : AppPage()
+    data object Library : AppPage()
+    data object Wrapped : AppPage()
+    data object Settings : AppPage()
+    data object LikedSongs : AppPage()
+    data class Playlist(val playlistId: String) : AppPage()
+    data object Import : AppPage()
+    data class Artist(val browseId: String) : AppPage()
+    data class Album(val browseId: String) : AppPage()
+    data class ExternalPlaylist(val browseId: String) : AppPage()
+}
+
+enum class SearchTab(val label: String) {
+    All("All"),
+    Songs("Songs"),
+    Artists("Artists"),
+    Albums("Albums"),
+    Playlists("Playlists"),
+}
+
+enum class LibraryTab(val label: String) {
+    Playlists("All Playlists"),
+    Liked("Liked Songs"),
+    Recent("Recently Played"),
+}
+
+enum class StudioSheetView {
+    Menu,
+    AudioFx,
+    Equalizer,
+    VisualLyrics,
+}
+
+data class ToastMessage(
+    val text: String,
+    val isError: Boolean = false,
+    val id: Long = System.nanoTime(),
+)
+
+data class LoomUiState(
+    // App lifecycle
+    val splashActive: Boolean = true,
+    val splashStatus: String = "Restoring your session...",
+    val token: String? = null,
+    val user: UserProfile? = null,
+
+    // Auth form
+    val authLoading: Boolean = false,
+    val authError: String? = null,
+
+    // Navigation
+    val navStack: List<AppPage> = listOf(AppPage.Home),
+
+    // Home & Library Data
+    val playlists: List<ApiPlaylist> = emptyList(),
+    val playlistCovers: Map<String, List<String>> = emptyMap(),
+    val likedIds: Set<String> = emptySet(),
+    val likedTracks: List<ApiTrack> = emptyList(),
+    val recentTracks: List<ApiTrack> = emptyList(),
+    val recommendations: List<ApiTrack> = emptyList(),
+
+    // Active Playlist detail
+    val activePlaylist: ApiPlaylist? = null,
+    val activePlaylistItems: List<ApiPlaylistItem> = emptyList(),
+    val activePlaylistLoading: Boolean = false,
+
+    // Search & Discovery
+    val searchQuery: String = "",
+    val searchTab: SearchTab = SearchTab.All,
+    val searchLoading: Boolean = false,
+    val searchError: String? = null,
+    val searchResults: List<ApiTrack> = emptyList(),
+    val searchBundle: YtmSearchBundle = YtmSearchBundle(),
+    val recentSearches: List<String> = emptyList(),
+    val activeGenre: String? = null,
+    val genreTracks: List<ApiTrack> = emptyList(),
+    val genreLoading: Boolean = false,
+
+    // Artist & Collection Pages
+    val activeArtist: YtmArtistDetail? = null,
+    val artistLoading: Boolean = false,
+    val artistError: String? = null,
+    val activeCollection: YtmCollectionDetail? = null,
+    val collectionLoading: Boolean = false,
+    val collectionError: String? = null,
+
+    // Library Filter
+    val libraryTab: LibraryTab = LibraryTab.Playlists,
+
+    // Import Playlist
+    val importJob: ApiImportJob? = null,
+    val importLoading: Boolean = false,
+    val importError: String? = null,
+
+    // Wrapped
+    val wrappedPeriod: String = "30d",
+    val wrapped: ApiWrapped? = null,
+    val wrappedLoading: Boolean = false,
+
+    // Settings & Connected Accounts
+    val oauthAccounts: List<ApiOAuthAccount> = emptyList(),
+    val connectDevices: List<ApiConnectDevice> = emptyList(),
+    val settingsSaving: Boolean = false,
+    val avatarUploading: Boolean = false,
+    val ytConnected: Boolean = false,
+    val ytChallenge: DeviceAuthChallenge? = null,
+    val ytConnecting: Boolean = false,
+    val ytSkipPromptOpen: Boolean = false,
+    val ytSkipPromptDismissed: Boolean = false,
+
+    // Playback
+    val currentTrack: ApiTrack? = null,
+    val queue: List<ApiTrack> = emptyList(),
+    val isPlaying: Boolean = false,
+    val audioLoading: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffle: Boolean = false,
+    val repeat: Boolean = false,
+
+    // Lyrics & Visual Lyrics (Completely Separate!)
+    val nowPlayingOpen: Boolean = false,
+    val nowPlayingShowLyrics: Boolean = false,
+    val visualOpen: Boolean = false,
+    val visualMode: VisualLyricsMode = VisualLyricsMode.Tunnel,
+    val currentLyrics: ApiLyrics? = null,
+    val lyricsLoading: Boolean = false,
+    val lyricsError: String? = null,
+
+    // Studio Tools & Sheets
+    val fx: AudioFxState = AudioFxState(),
+    val studioSheetOpen: Boolean = false,
+    val studioSheetView: StudioSheetView = StudioSheetView.Menu,
+    val queueSheetOpen: Boolean = false,
+    val trackActionTarget: ApiTrack? = null,
+    val playlistPickerTarget: ApiTrack? = null,
+    val createPlaylistDialogOpen: Boolean = false,
+
+    // Toast
+    val toast: ToastMessage? = null,
+) {
+    val currentPage: AppPage get() = navStack.lastOrNull() ?: AppPage.Home
+    val canGoBack: Boolean get() = navStack.size > 1
+}
+
+class LoomViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as LoomApp
+    private val api = app.apiClient
+    private val yt = app.ytClient
+    private val store = app.sessionStore
+    private val audio = app.audioController
+
+    private val _state = MutableStateFlow(
+        LoomUiState(
+            ytConnected = store.isYouTubeConnected(),
+        )
+    )
+    val state: StateFlow<LoomUiState> = _state.asStateFlow()
+
+    private val videoIdCache = mutableMapOf<String, String>()
+    private var playRequestId = 0L
+    private var lyricsRequestId = 0L
+    private var pendingVisualMode: VisualLyricsMode? = null
+    private var toastJob: Job? = null
+    private var ytPollJob: Job? = null
+    private var importPollJob: Job? = null
+
+    init {
+        audio.onTrackEnded = { handleTrackEnded() }
+        audio.onExternalNext = { playNext() }
+        audio.onExternalPrev = { playPrev() }
+
+        // Collect ExoPlayer playing state & duration
+        viewModelScope.launch {
+            audio.isPlaying.collect { playing ->
+                _state.update { it.copy(isPlaying = playing) }
+            }
+        }
+        viewModelScope.launch {
+            audio.durationMs.collect { dur ->
+                if (dur > 0) _state.update { it.copy(durationMs = dur) }
+            }
+        }
+
+        // Smooth 60fps position ticker (16ms when lyrics/visual open, 120ms otherwise)
+        viewModelScope.launch {
+            while (isActive) {
+                val st = _state.value
+                val fast = st.nowPlayingOpen || st.visualOpen
+                if (st.isPlaying && audio.hasLoadedMedia()) {
+                    val pos = audio.currentPositionMs()
+                    if (pos != st.positionMs) {
+                        _state.update { it.copy(positionMs = pos) }
+                    }
+                }
+                delay(if (fast) 16L else 120L)
+            }
+        }
+
+        restoreSessionOnStartup()
+    }
+
+    // ─── Startup & Auth ─────────────────────────────────────────────────────
+
+    private fun restoreSessionOnStartup() {
+        val savedToken = store.loadToken()
+        if (savedToken == null) {
+            _state.update { it.copy(splashActive = false) }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(splashActive = true, splashStatus = "Restoring your session...") }
+            api.fetchMe(savedToken).fold(
+                onSuccess = { user ->
+                    _state.update {
+                        it.copy(
+                            token = savedToken,
+                            user = user,
+                            splashStatus = "Loading your library...",
+                        )
+                    }
+                    hydrateInitialData(savedToken, revealAfter = true)
+                },
+                onFailure = {
+                    store.clearToken()
+                    _state.update { it.copy(splashActive = false, token = null, user = null) }
+                },
+            )
+        }
+    }
+
+    fun loginWithPassword(identifier: String, password: String) {
+        if (identifier.isBlank() || password.isBlank()) {
+            _state.update { it.copy(authError = "Please enter your email/username and password.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            api.loginWithPassword(identifier, password).fold(
+                onSuccess = { (tok, user) ->
+                    _state.update {
+                        it.copy(
+                            authLoading = false,
+                            token = tok,
+                            user = user,
+                            splashActive = true,
+                            splashStatus = "Loading your library...",
+                        )
+                    }
+                    hydrateInitialData(tok, revealAfter = true)
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(authLoading = false, authError = e.message ?: "Sign in failed.") }
+                },
+            )
+        }
+    }
+
+    fun registerWithPassword(email: String, username: String, password: String) {
+        if (email.isBlank() || username.isBlank() || password.length < 6) {
+            _state.update { it.copy(authError = "Fill all fields (password min. 6 characters).") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            api.registerWithPassword(email, username, password).fold(
+                onSuccess = { (tok, user) ->
+                    _state.update {
+                        it.copy(
+                            authLoading = false,
+                            token = tok,
+                            user = user,
+                            splashActive = true,
+                            splashStatus = "Setting up your studio...",
+                        )
+                    }
+                    hydrateInitialData(tok, revealAfter = true)
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(authLoading = false, authError = e.message ?: "Registration failed.") }
+                },
+            )
+        }
+    }
+
+    /**
+     * Runs OAuth (Google / Discord) using a temporary loopback HTTP server + Chrome Custom Tab
+     * so it works 100% identically to Desktop with zero backend changes!
+     */
+    fun loginWithOAuth(activityContext: Context, provider: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+                    server.soTimeout = 90_000
+                    val port = server.localPort
+                    val redirectUri = "http://127.0.0.1:$port/callback"
+                    val encoded = URLEncoder.encode(redirectUri, "UTF-8")
+                    val authUrl = "$DEFAULT_API_URL/auth/oauth/$provider?redirect_uri=$encoded"
+
+                    withContext(Dispatchers.Main) {
+                        runCatching {
+                            CustomTabsIntent.Builder().build()
+                                .launchUrl(activityContext, Uri.parse(authUrl))
+                        }.onFailure {
+                            activityContext.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+
+                    server.use { ss ->
+                        ss.accept().use { socket ->
+                            socket.soTimeout = 5_000
+                            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                            val reqLine = reader.readLine().orEmpty()
+                            val target = reqLine.split(" ").getOrNull(1).orEmpty()
+                            val rawToken = Uri.parse("http://localhost$target").getQueryParameter("token")
+
+                            val out = socket.getOutputStream()
+                            if (!rawToken.isNullOrBlank()) {
+                                val html = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta http-equiv='refresh' content='0;url=loom://auth/done'><title>Loom</title><style>body{font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;color:#111}h2{color:#EE7D52}</style></head><body><div><h2>Signed in to Loom</h2><p>Returning to app...</p></div></body></html>"
+                                val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.toByteArray().size}\r\nConnection: close\r\n\r\n$html"
+                                out.write(resp.toByteArray())
+                                out.flush()
+                                rawToken
+                            } else {
+                                val html = "<html><body><h2>Sign-in cancelled</h2></body></html>"
+                                val resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nContent-Length: ${html.length}\r\nConnection: close\r\n\r\n$html"
+                                out.write(resp.toByteArray())
+                                out.flush()
+                                error("Sign-in cancelled or missing token.")
+                            }
+                        }
+                    }
+                }
+            }
+
+            result.fold(
+                onSuccess = { tok ->
+                    completeOAuthToken(tok)
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(authLoading = false, authError = e.message ?: "OAuth failed.") }
+                },
+            )
+        }
+    }
+
+    fun handleDeepLinkToken(token: String) {
+        if (token.isBlank()) return
+        viewModelScope.launch { completeOAuthToken(token) }
+    }
+
+    private suspend fun completeOAuthToken(tok: String) {
+        api.fetchMe(tok).fold(
+            onSuccess = { user ->
+                store.saveToken(tok)
+                _state.update {
+                    it.copy(
+                        authLoading = false,
+                        token = tok,
+                        user = user,
+                        splashActive = true,
+                        splashStatus = "Loading your library...",
+                    )
+                }
+                hydrateInitialData(tok, revealAfter = true)
+            },
+            onFailure = { e ->
+                _state.update { it.copy(authLoading = false, authError = e.message ?: "Failed to verify session.") }
+            },
+        )
+    }
+
+    fun signOut() {
+        val tok = _state.value.token
+        audio.stop()
+        viewModelScope.launch {
+            if (tok != null) api.logoutRemote(tok) else store.clearToken()
+            _state.value = LoomUiState(
+                splashActive = false,
+                ytConnected = store.isYouTubeConnected(),
+            )
+        }
+    }
+
+    // ─── Initial Hydration (Home, Playlists, Likes, History, Recommendations) ─
+
+    private fun dedupTracks(tracks: List<ApiTrack>): List<ApiTrack> {
+        val seen = mutableSetOf<String>()
+        return tracks.filter { seen.add(it.id) }
+    }
+
+    private fun hydrateInitialData(token: String, revealAfter: Boolean) {
+        viewModelScope.launch {
+            coroutineScope {
+                val plDef = async { api.fetchPlaylists(token).getOrDefault(emptyList()) }
+                val likesDef = async { api.fetchLikes(token).getOrDefault(emptyList()) }
+                val histDef = async { api.fetchHistory(token).getOrDefault(emptyList()) }
+                val recDef = async { api.fetchRecommendations(token).getOrDefault(emptyList()) }
+                val accDef = async { api.fetchOAuthAccounts(token).getOrDefault(emptyList()) }
+                val devDef = async { api.fetchConnectDevices(token).getOrDefault(emptyList()) }
+
+                val playlists = plDef.await()
+                val rawLikes = likesDef.await()
+                val recent = dedupTracks(histDef.await())
+                var recs = dedupTracks(recDef.await())
+                val accounts = accDef.await()
+                val devices = devDef.await()
+
+                val likedIds = rawLikes.map { it.targetId }.toSet()
+                val likedTracks = rawLikes.map { like ->
+                    val m = like.metadata
+                    val title = m?.get("title")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: "Liked track"
+                    val artists = m?.get("artists")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                        ?: emptyList()
+                    ApiTrack(
+                        id = like.targetId,
+                        title = title,
+                        artists = artists,
+                        album = m?.get("album")?.jsonPrimitive?.contentOrNull,
+                        durationMs = m?.get("durationMs")?.jsonPrimitive?.longOrNull ?: 0L,
+                        coverUrl = m?.get("coverUrl")?.jsonPrimitive?.contentOrNull,
+                    )
+                }
+
+                // If API recommendations are sparse, enrich with real YouTube Music Radio from top seed!
+                if (recs.size < 6) {
+                    val seed = recent.firstOrNull() ?: likedTracks.firstOrNull()
+                    if (seed != null) {
+                        val radio = yt.fetchRadioTracks(seed, 16)
+                        radio.forEach { (vid, tr) -> videoIdCache[tr.id] = vid }
+                        recs = dedupTracks(recs + radio.map { it.second })
+                    }
+                }
+
+                val restoredTrack = _state.value.currentTrack ?: recent.firstOrNull() ?: likedTracks.firstOrNull()
+                _state.update { st ->
+                    st.copy(
+                        playlists = playlists,
+                        likedIds = likedIds,
+                        likedTracks = likedTracks,
+                        recentTracks = recent,
+                        recommendations = recs,
+                        oauthAccounts = accounts,
+                        connectDevices = devices,
+                        currentTrack = restoredTrack,
+                        durationMs = restoredTrack?.durationMs ?: st.durationMs,
+                        splashActive = if (revealAfter) false else st.splashActive,
+                    )
+                }
+
+                // Preload lyrics for the restored track automatically so Visual Lyrics is ready immediately!
+                if (restoredTrack != null && _state.value.currentLyrics == null) {
+                    fetchLyricsFor(restoredTrack)
+                }
+
+                // Fetch 2x2 playlist mosaic covers asynchronously
+                playlists.take(12).forEach { pl ->
+                    launch {
+                        api.fetchPlaylistDetail(token, pl.id).onSuccess { (_, items) ->
+                            val covers = items.mapNotNull { it.track.coverUrl }.distinct().take(4)
+                            if (covers.isNotEmpty()) {
+                                _state.update { st ->
+                                    st.copy(playlistCovers = st.playlistCovers + (pl.id to covers))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ─── Navigation ─────────────────────────────────────────────────────────
+
+    fun navigate(page: AppPage, clearStack: Boolean = false) {
+        _state.update { st ->
+            val nextStack = if (clearStack) listOf(page)
+            else if (st.currentPage == page) st.navStack
+            else (st.navStack + page).takeLast(24)
+            st.copy(navStack = nextStack, nowPlayingOpen = false, visualOpen = false)
+        }
+        when (page) {
+            is AppPage.Playlist -> fetchPlaylistDetail(page.playlistId)
+            is AppPage.Artist -> fetchArtistDetail(page.browseId)
+            is AppPage.Album -> fetchCollectionDetail(page.browseId)
+            is AppPage.ExternalPlaylist -> fetchCollectionDetail(page.browseId)
+            is AppPage.Wrapped -> if (_state.value.wrapped == null) loadWrapped(_state.value.wrappedPeriod)
+            is AppPage.Settings -> refreshSettingsMeta()
+            else -> {}
+        }
+    }
+
+    fun goBack(): Boolean {
+        val st = _state.value
+        if (st.studioSheetOpen) {
+            _state.update { it.copy(studioSheetOpen = false) }
+            return true
+        }
+        if (st.queueSheetOpen) {
+            _state.update { it.copy(queueSheetOpen = false) }
+            return true
+        }
+        if (st.visualOpen) {
+            _state.update { it.copy(visualOpen = false) }
+            return true
+        }
+        if (st.nowPlayingOpen) {
+            _state.update { it.copy(nowPlayingOpen = false) }
+            return true
+        }
+        if (st.navStack.size > 1) {
+            _state.update { it.copy(navStack = it.navStack.dropLast(1)) }
+            return true
+        }
+        return false
+    }
+
+    // ─── Search, Discovery, Artist, Album, Genres ───────────────────────────
+
+    fun updateSearchQuery(q: String) {
+        _state.update { it.copy(searchQuery = q) }
+    }
+
+    fun setSearchTab(tab: SearchTab) {
+        _state.update { it.copy(searchTab = tab) }
+    }
+
+    fun runSearch(query: String = _state.value.searchQuery) {
+        val q = query.trim()
+        val token = _state.value.token ?: return
+        if (q.isEmpty()) return
+        _state.update { st ->
+            val recent = (listOf(q) + st.recentSearches.filterNot { it.equals(q, true) }).take(8)
+            st.copy(
+                searchQuery = q,
+                recentSearches = recent,
+                searchLoading = true,
+                searchError = null,
+                activeGenre = null,
+            )
+        }
+        viewModelScope.launch {
+            coroutineScope {
+                val songsDef = async { api.searchTracks(token, q) }
+                val richDef = async { yt.searchRichEntities(q) }
+                val songsRes = songsDef.await()
+                val bundle = richDef.await()
+                _state.update { st ->
+                    st.copy(
+                        searchLoading = false,
+                        searchBundle = bundle,
+                        searchResults = songsRes.getOrDefault(emptyList()),
+                        searchError = songsRes.exceptionOrNull()?.message,
+                    )
+                }
+            }
+        }
+    }
+
+    fun browseGenre(genre: String) {
+        _state.update { it.copy(activeGenre = genre, genreLoading = true, genreTracks = emptyList()) }
+        viewModelScope.launch {
+            val items = yt.fetchGenreTracks(genre, 20)
+            items.forEach { (vid, tr) -> videoIdCache[tr.id] = vid }
+            _state.update {
+                it.copy(genreLoading = false, genreTracks = items.map { p -> p.second })
+            }
+        }
+    }
+
+    fun clearActiveGenre() {
+        _state.update { it.copy(activeGenre = null, genreTracks = emptyList()) }
+    }
+
+    fun openArtistByName(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.equals("Unknown artist", true)) return
+        _state.update {
+            it.copy(
+                artistLoading = true,
+                artistError = null,
+                activeArtist = null,
+                nowPlayingOpen = false,
+                visualOpen = false,
+                navStack = (it.navStack + AppPage.Artist("name:$clean")).takeLast(24),
+            )
+        }
+        viewModelScope.launch {
+            yt.fetchArtistByName(clean).fold(
+                onSuccess = { detail ->
+                    detail.topSongs.forEach { tr ->
+                        if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
+                    }
+                    _state.update { it.copy(artistLoading = false, activeArtist = detail) }
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(artistLoading = false, artistError = e.message ?: "Artist not found.") }
+                },
+            )
+        }
+    }
+
+    private fun fetchArtistDetail(browseId: String) {
+        if (browseId.startsWith("name:")) return
+        _state.update { it.copy(artistLoading = true, artistError = null, activeArtist = null) }
+        viewModelScope.launch {
+            yt.fetchArtistDetail(browseId).fold(
+                onSuccess = { detail ->
+                    detail.topSongs.forEach { tr ->
+                        if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
+                    }
+                    _state.update { it.copy(artistLoading = false, activeArtist = detail) }
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(artistLoading = false, artistError = e.message ?: "Failed to load artist.") }
+                },
+            )
+        }
+    }
+
+    private fun fetchCollectionDetail(browseId: String) {
+        _state.update { it.copy(collectionLoading = true, collectionError = null, activeCollection = null) }
+        viewModelScope.launch {
+            yt.fetchCollectionDetail(browseId).fold(
+                onSuccess = { detail ->
+                    detail.tracks.forEach { tr ->
+                        if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
+                    }
+                    _state.update { it.copy(collectionLoading = false, activeCollection = detail) }
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(collectionLoading = false, collectionError = e.message ?: "Failed to load collection.") }
+                },
+            )
+        }
+    }
+
+    // ─── Playback, Search Auto-Radio Queue & Transport ──────────────────────
+
+    fun playTrackWithSimilarQueue(track: ApiTrack) {
+        playTrack(track, newQueue = listOf(track))
+        val targetId = track.id
+        viewModelScope.launch {
+            val similar = yt.fetchRadioTracks(track, 18)
+            if (similar.isNotEmpty() && _state.value.currentTrack?.id == targetId) {
+                similar.forEach { (vid, tr) -> videoIdCache[tr.id] = vid }
+                val tracks = similar.map { it.second }.filter { it.id != targetId }
+                _state.update { st ->
+                    st.copy(queue = listOf(track) + tracks)
+                }
+            }
+        }
+    }
+
+    fun startTrackRadio(track: ApiTrack) {
+        showToast("Starting ${track.title} Radio...")
+        playTrackWithSimilarQueue(track)
+    }
+
+    fun playShuffled(tracks: List<ApiTrack>) {
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        _state.update { it.copy(shuffle = true) }
+        playTrack(shuffled.first(), newQueue = shuffled)
+    }
+
+    fun playTrack(track: ApiTrack, newQueue: List<ApiTrack>? = null) {
+        val token = _state.value.token ?: return
+        playRequestId++
+        val reqId = playRequestId
+
+        // Reset temporary speed/pitch/reverb if Keep Across Tracks is off
+        var fx = _state.value.fx
+        if (!fx.keepAcrossTracks && fx.hasActiveSpeedFx) {
+            fx = fx.copy(speed = 1f, pitchSemitones = 0f, reverbEnabled = false)
+            audio.applyFx(fx)
+        }
+
+        val cachedVid = videoIdCache[track.id]
+            ?: track.id.removePrefix("yt:").takeIf { track.id.startsWith("yt:") }
+
+        audio.stop()
+        _state.update { st ->
+            val recent = (listOf(track) + st.recentTracks.filterNot { it.id == track.id }).take(30)
+            st.copy(
+                currentTrack = track,
+                queue = newQueue ?: st.queue,
+                recentTracks = recent,
+                audioLoading = true,
+                isPlaying = false,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                currentLyrics = null,
+                lyricsError = null,
+                fx = fx,
+            )
+        }
+
+        fetchLyricsFor(track)
+
+        viewModelScope.launch {
+            val ytRes = yt.resolveTrackAudioToFile(track, cachedVid)
+            if (playRequestId != reqId) return@launch
+
+            ytRes.fold(
+                onSuccess = { cached ->
+                    if (cached.isPartialPreview) {
+                        if (!_state.value.ytConnected && !_state.value.ytSkipPromptDismissed) {
+                            _state.update { it.copy(ytSkipPromptOpen = true) }
+                        } else {
+                            showToast("Stream was throttled by YouTube (partial audio).", isError = true)
+                        }
+                    } else if (cached.videoId.isNotBlank()) {
+                        videoIdCache[track.id] = cached.videoId
+                    }
+                    _state.update { st ->
+                        st.copy(
+                            audioLoading = false,
+                            durationMs = if (st.durationMs <= 0L && cached.durationMs > 0L) cached.durationMs else st.durationMs,
+                        )
+                    }
+                    audio.playFile(cached.file, track)
+                    if (!track.id.startsWith("yt:")) {
+                        launch { api.recordHistory(token, track, 15_000L) }
+                    }
+                },
+                onFailure = { ytErr ->
+                    // Server fallback for Loom catalog tracks
+                    if (!track.id.startsWith("yt:")) {
+                        val quality = _state.value.user?.preferences?.audioQuality ?: "high"
+                        val srv = api.resolveTrackStream(token, track.id, quality).getOrNull()
+                        if (srv != null) {
+                            val file = yt.downloadDirectUrlToFile(track.id, srv.url, srv.headers).getOrNull()
+                            if (file != null && playRequestId == reqId) {
+                                _state.update { it.copy(audioLoading = false) }
+                                audio.playFile(file, track)
+                                launch { api.recordHistory(token, track, 15_000L) }
+                                return@launch
+                            }
+                        }
+                    }
+                    _state.update { st ->
+                        st.copy(
+                            audioLoading = false,
+                            isPlaying = false,
+                            ytSkipPromptOpen = if (!st.ytConnected && !st.ytSkipPromptDismissed) true else st.ytSkipPromptOpen,
+                        )
+                    }
+                    showToast(ytErr.message ?: "Could not play track.", isError = true)
+                },
+            )
+        }
+    }
+
+    private fun handleTrackEnded() {
+        val st = _state.value
+        val cur = st.currentTrack
+        val expectedDur = cur?.durationMs ?: st.durationMs
+        val stoppedEarly = expectedDur > 25_000L && st.positionMs > 2_000L && st.positionMs + 12_000L < expectedDur
+        if (stoppedEarly) {
+            if (cur != null) videoIdCache.remove(cur.id)
+            if (!st.ytConnected && !st.ytSkipPromptDismissed) {
+                _state.update { it.copy(ytSkipPromptOpen = true) }
+            }
+        }
+        if (st.repeat && cur != null) {
+            playTrack(cur)
+        } else {
+            playNext()
+        }
+    }
+
+    fun togglePlayPause() {
+        if (!audio.hasLoadedMedia()) {
+            _state.value.currentTrack?.let { playTrack(it) }
+            return
+        }
+        audio.togglePlayPause()
+    }
+
+    fun seekTo(ms: Long) {
+        audio.seekTo(ms)
+        _state.update { it.copy(positionMs = ms.coerceAtLeast(0L)) }
+    }
+
+    fun playNext() {
+        val st = _state.value
+        if (st.queue.isEmpty()) return
+        val curIdx = st.currentTrack?.let { c -> st.queue.indexOfFirst { it.id == c.id } } ?: -1
+        val nextIdx = if (st.shuffle && st.queue.size > 1) {
+            (st.queue.indices - curIdx).random()
+        } else {
+            (curIdx + 1) % st.queue.size
+        }
+        playTrack(st.queue[nextIdx])
+    }
+
+    fun playPrev() {
+        if (_state.value.positionMs > 3_500L) {
+            seekTo(0L)
+            return
+        }
+        val st = _state.value
+        if (st.queue.isEmpty()) return
+        val curIdx = st.currentTrack?.let { c -> st.queue.indexOfFirst { it.id == c.id } } ?: 0
+        val prevIdx = if (curIdx <= 0) st.queue.lastIndex else curIdx - 1
+        playTrack(st.queue[prevIdx])
+    }
+
+    fun toggleShuffle() {
+        _state.update { it.copy(shuffle = !it.shuffle) }
+    }
+
+    fun toggleRepeat() {
+        _state.update { it.copy(repeat = !it.repeat) }
+    }
+
+    fun queuePlayNext(track: ApiTrack) {
+        _state.update { st ->
+            val q = st.queue.toMutableList()
+            val curIdx = st.currentTrack?.let { c -> q.indexOfFirst { it.id == c.id } } ?: -1
+            val insertAt = (curIdx + 1).coerceIn(0, q.size)
+            q.add(insertAt, track)
+            st.copy(queue = q)
+        }
+        showToast("Playing \"${track.title}\" next")
+    }
+
+    fun queueAddEnd(track: ApiTrack) {
+        _state.update { st -> st.copy(queue = st.queue + track) }
+        showToast("Added \"${track.title}\" to queue")
+    }
+
+    fun removeFromQueue(index: Int) {
+        _state.update { st ->
+            if (index !in st.queue.indices) st
+            else st.copy(queue = st.queue.toMutableList().apply { removeAt(index) })
+        }
+    }
+
+    fun clearUpcomingQueue() {
+        _state.update { st ->
+            val cur = st.currentTrack
+            st.copy(queue = if (cur != null) listOf(cur) else emptyList())
+        }
+    }
+
+    // ─── Lyrics & Visual Lyrics (Completely Separate!) ──────────────────────
+
+    private fun isLyricsCreditLine(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        val prefixes = listOf(
+            "作词", "作曲", "编曲", "制作人", "混音", "母带", "录音", "监制", "出品",
+            "统筹", "策划", "发行", "吉他", "贝斯", "鼓", "和声", "弦乐", "键盘", "钢琴",
+            "词 :", "词:", "曲 :", "曲:", "词：", "曲：", "制作:", "制作：",
+            "Lyricist", "Composer", "Producer", "Arranger", "Mixed by", "Mastered by",
+            "Written by", "Produced by",
+        )
+        return prefixes.any { p ->
+            t.startsWith(p, ignoreCase = true) && (t.contains(':') || t.contains('：') || p.contains(' '))
+        }
+    }
+
+    fun hasSyllableLyrics(lyrics: ApiLyrics? = _state.value.currentLyrics): Boolean {
+        val l = lyrics ?: return false
+        val timedWords = l.syncedLines
+            .filterNot { it.isInstrumental }
+            .flatMap { it.words }
+            .count { it.endMs > it.startMs || it.startMs > 0L }
+        return timedWords >= 4
+    }
+
+    fun fetchLyricsFor(track: ApiTrack) {
+        val token = _state.value.token ?: return
+        lyricsRequestId++
+        val reqId = lyricsRequestId
+        _state.update { it.copy(lyricsLoading = true, lyricsError = null) }
+
+        viewModelScope.launch {
+            var resolvedId = track.id
+            // If this is a YouTube-only track (yt:...), find the Loom catalog ID to get synced syllable lyrics!
+            if (resolvedId.startsWith("yt:")) {
+                val query = "${track.title} ${track.artists.firstOrNull().orEmpty()}".trim()
+                val match = api.searchTracks(token, query).getOrNull()?.firstOrNull()
+                if (match != null) resolvedId = match.id
+            }
+
+            if (resolvedId.startsWith("yt:")) {
+                if (lyricsRequestId == reqId) {
+                    _state.update { it.copy(lyricsLoading = false, lyricsError = "Lyrics unavailable for this track.") }
+                    pendingVisualMode?.let {
+                        pendingVisualMode = null
+                        showToast("Syllable-synced lyrics required for Visual Lyrics.", isError = true)
+                    }
+                }
+                return@launch
+            }
+
+            api.fetchLyrics(token, resolvedId).fold(
+                onSuccess = { raw ->
+                    if (lyricsRequestId != reqId) return@fold
+                    val cleaned = raw.copy(
+                        syncedLines = raw.syncedLines.filterNot { isLyricsCreditLine(it.text) }
+                    )
+                    val pending = pendingVisualMode
+                    pendingVisualMode = null
+                    val sylReady = hasSyllableLyrics(cleaned)
+                    _state.update { st ->
+                        st.copy(
+                            currentLyrics = cleaned,
+                            lyricsLoading = false,
+                            lyricsError = null,
+                            visualOpen = if (pending != null && sylReady) true else st.visualOpen,
+                            visualMode = if (pending != null && sylReady) pending else st.visualMode,
+                            nowPlayingOpen = if (pending != null && sylReady) false else st.nowPlayingOpen,
+                            studioSheetOpen = if (pending != null && sylReady) false else st.studioSheetOpen,
+                        )
+                    }
+                    if (pending != null && !sylReady) {
+                        showToast("Syllable-synced lyrics required for Visual Lyrics.", isError = true)
+                    }
+                },
+                onFailure = { e ->
+                    if (lyricsRequestId != reqId) return@fold
+                    val pending = pendingVisualMode
+                    pendingVisualMode = null
+                    _state.update { it.copy(lyricsLoading = false, lyricsError = e.message ?: "Lyrics unavailable.") }
+                    if (pending != null) {
+                        showToast("Syllable-synced lyrics required for Visual Lyrics.", isError = true)
+                    }
+                },
+            )
+        }
+    }
+
+    fun openNowPlaying(showLyrics: Boolean = false) {
+        if (_state.value.currentTrack == null) return
+        _state.update {
+            it.copy(
+                nowPlayingOpen = true,
+                nowPlayingShowLyrics = showLyrics,
+                visualOpen = false,
+                studioSheetOpen = false,
+            )
+        }
+        val cur = _state.value.currentTrack
+        if (cur != null && _state.value.currentLyrics == null && !_state.value.lyricsLoading) {
+            fetchLyricsFor(cur)
+        }
+    }
+
+    fun closeNowPlaying() {
+        _state.update { it.copy(nowPlayingOpen = false) }
+    }
+
+    fun setNowPlayingShowLyrics(show: Boolean) {
+        _state.update { it.copy(nowPlayingShowLyrics = show) }
+    }
+
+    fun openVisualLyricsMode(mode: VisualLyricsMode) {
+        val st = _state.value
+        val cur = st.currentTrack
+        if (cur == null) {
+            showToast("Select a track first.", isError = true)
+            return
+        }
+        if (hasSyllableLyrics(st.currentLyrics)) {
+            _state.update {
+                it.copy(
+                    visualMode = mode,
+                    visualOpen = true,
+                    nowPlayingOpen = false,
+                    studioSheetOpen = false,
+                )
+            }
+            return
+        }
+        // Load lyrics on demand if they haven't loaded yet!
+        if (st.currentLyrics == null) {
+            pendingVisualMode = mode
+            _state.update { it.copy(studioSheetOpen = false) }
+            showToast("Loading syllable lyrics for ${mode.label}...")
+            if (!st.lyricsLoading) {
+                fetchLyricsFor(cur)
+            }
+            return
+        }
+        showToast("Syllable-synced lyrics required for Visual Lyrics.", isError = true)
+    }
+
+    fun closeVisualLyrics() {
+        _state.update { it.copy(visualOpen = false) }
+    }
+
+    // ─── Studio Tools (Audio FX & 10-Band EQ) ───────────────────────────────
+
+    fun openStudioSheet(view: StudioSheetView = StudioSheetView.Menu) {
+        _state.update { it.copy(studioSheetOpen = true, studioSheetView = view) }
+    }
+
+    fun closeStudioSheet() {
+        _state.update { it.copy(studioSheetOpen = false) }
+    }
+
+    fun setStudioSheetView(view: StudioSheetView) {
+        _state.update { it.copy(studioSheetView = view) }
+    }
+
+    fun setFxSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        _state.update { st ->
+            val nextFx = st.fx.copy(speed = clamped)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun setFxPitch(semitones: Float) {
+        val clamped = semitones.coerceIn(-12f, 12f)
+        _state.update { st ->
+            val nextFx = st.fx.copy(pitchSemitones = clamped, linkSpeedPitch = false)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun toggleFxLink() {
+        _state.update { st ->
+            val nextFx = st.fx.copy(linkSpeedPitch = !st.fx.linkSpeedPitch)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun toggleFxKeepAcrossTracks() {
+        _state.update { st ->
+            st.copy(fx = st.fx.copy(keepAcrossTracks = !st.fx.keepAcrossTracks))
+        }
+    }
+
+    fun toggleFxReverb() {
+        _state.update { st ->
+            val nextFx = st.fx.copy(reverbEnabled = !st.fx.reverbEnabled)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun applyFxVibe(speed: Float, reverb: Boolean) {
+        _state.update { st ->
+            val nextFx = st.fx.copy(speed = speed, linkSpeedPitch = true, reverbEnabled = reverb)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun resetFx() {
+        _state.update { st ->
+            val nextFx = st.fx.copy(speed = 1f, pitchSemitones = 0f, linkSpeedPitch = true, reverbEnabled = false)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun toggleEqEnabled() {
+        _state.update { st ->
+            val nextFx = st.fx.copy(eqEnabled = !st.fx.eqEnabled)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun applyEqPreset(preset: EqPreset) {
+        _state.update { st ->
+            val nextFx = st.fx.copy(
+                eqEnabled = true,
+                eqPresetName = preset.name,
+                eqBandsDb = preset.bandsDb,
+            )
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun setEqBand(idx: Int, db: Float) {
+        if (idx !in 0..9) return
+        _state.update { st ->
+            val bands = st.fx.eqBandsDb.toMutableList()
+            bands[idx] = db.coerceIn(-12f, 12f)
+            val nextFx = st.fx.copy(eqEnabled = true, eqPresetName = "Custom", eqBandsDb = bands)
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    fun resetEq() {
+        _state.update { st ->
+            val nextFx = st.fx.copy(
+                eqEnabled = false,
+                eqPresetName = "Flat",
+                eqBandsDb = List(10) { 0f },
+            )
+            audio.applyFx(nextFx)
+            st.copy(fx = nextFx)
+        }
+    }
+
+    // ─── Likes, Playlists, Import, Wrapped, Settings ────────────────────────
+
+    fun setLibraryTab(tab: LibraryTab) {
+        _state.update { it.copy(libraryTab = tab) }
+    }
+
+    fun toggleLike(track: ApiTrack) {
+        val token = _state.value.token ?: return
+        val currentlyLiked = track.id in _state.value.likedIds
+        _state.update { st ->
+            if (currentlyLiked) {
+                st.copy(
+                    likedIds = st.likedIds - track.id,
+                    likedTracks = st.likedTracks.filterNot { it.id == track.id },
+                )
+            } else {
+                st.copy(
+                    likedIds = st.likedIds + track.id,
+                    likedTracks = listOf(track) + st.likedTracks.filterNot { it.id == track.id },
+                )
+            }
+        }
+        viewModelScope.launch {
+            val res = if (currentlyLiked) api.unlikeTrack(token, track.id) else api.likeTrack(token, track)
+            res.onFailure { e -> showToast(e.message ?: "Could not update like.", isError = true) }
+        }
+    }
+
+    fun fetchPlaylistDetail(playlistId: String) {
+        val token = _state.value.token ?: return
+        _state.update { it.copy(activePlaylistLoading = true, activePlaylistItems = emptyList()) }
+        viewModelScope.launch {
+            api.fetchPlaylistDetail(token, playlistId).fold(
+                onSuccess = { (pl, items) ->
+                    val covers = items.mapNotNull { it.track.coverUrl }.distinct().take(4)
+                    _state.update { st ->
+                        st.copy(
+                            activePlaylist = pl,
+                            activePlaylistItems = items,
+                            activePlaylistLoading = false,
+                            playlistCovers = if (covers.isNotEmpty()) st.playlistCovers + (pl.id to covers) else st.playlistCovers,
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(activePlaylistLoading = false) }
+                    showToast(e.message ?: "Failed to load playlist.", isError = true)
+                },
+            )
+        }
+    }
+
+    fun setCreatePlaylistDialogOpen(open: Boolean) {
+        _state.update { it.copy(createPlaylistDialogOpen = open) }
+    }
+
+    fun createPlaylist(name: String) {
+        val token = _state.value.token ?: return
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            api.createPlaylist(token, clean).fold(
+                onSuccess = { pl ->
+                    _state.update { st ->
+                        st.copy(
+                            playlists = listOf(pl) + st.playlists,
+                            createPlaylistDialogOpen = false,
+                        )
+                    }
+                    showToast("Created playlist \"${pl.name}\"")
+                },
+                onFailure = { e -> showToast(e.message ?: "Failed to create playlist.", isError = true) },
+            )
+        }
+    }
+
+    fun deleteActivePlaylist(playlistId: String) {
+        val token = _state.value.token ?: return
+        viewModelScope.launch {
+            api.deletePlaylist(token, playlistId).fold(
+                onSuccess = {
+                    _state.update { st ->
+                        st.copy(
+                            playlists = st.playlists.filterNot { it.id == playlistId },
+                            activePlaylist = null,
+                            activePlaylistItems = emptyList(),
+                        )
+                    }
+                    navigate(AppPage.Library, clearStack = true)
+                    showToast("Playlist deleted.")
+                },
+                onFailure = { e -> showToast(e.message ?: "Failed to delete playlist.", isError = true) },
+            )
+        }
+    }
+
+    fun toggleActivePlaylistPublic() {
+        val token = _state.value.token ?: return
+        val pl = _state.value.activePlaylist ?: return
+        viewModelScope.launch {
+            api.togglePlaylistPublic(token, pl.id, !pl.isPublic).fold(
+                onSuccess = { updated ->
+                    _state.update { st ->
+                        st.copy(
+                            activePlaylist = updated,
+                            playlists = st.playlists.map { if (it.id == updated.id) updated else it },
+                        )
+                    }
+                    showToast(if (updated.isPublic) "Playlist is now Public" else "Playlist is now Private")
+                },
+                onFailure = { e -> showToast(e.message ?: "Update failed.", isError = true) },
+            )
+        }
+    }
+
+    fun addTrackToPlaylist(track: ApiTrack, playlist: ApiPlaylist) {
+        val token = _state.value.token ?: return
+        _state.update { it.copy(playlistPickerTarget = null, trackActionTarget = null) }
+        viewModelScope.launch {
+            var trackId = track.id
+            if (trackId.startsWith("yt:")) {
+                val match = api.searchTracks(token, "${track.title} ${track.artists.firstOrNull().orEmpty()}")
+                    .getOrNull()?.firstOrNull()
+                if (match != null) trackId = match.id
+            }
+            api.addTrackToPlaylist(token, playlist.id, trackId).fold(
+                onSuccess = {
+                    showToast("Added to \"${playlist.name}\"")
+                    if (_state.value.activePlaylist?.id == playlist.id) {
+                        fetchPlaylistDetail(playlist.id)
+                    }
+                },
+                onFailure = { e -> showToast(e.message ?: "Failed to add track.", isError = true) },
+            )
+        }
+    }
+
+    fun removeItemFromActivePlaylist(itemId: String) {
+        val token = _state.value.token ?: return
+        val pl = _state.value.activePlaylist ?: return
+        viewModelScope.launch {
+            api.removeTrackFromPlaylist(token, pl.id, itemId).fold(
+                onSuccess = {
+                    _state.update { st ->
+                        st.copy(activePlaylistItems = st.activePlaylistItems.filterNot { it.effectiveId == itemId })
+                    }
+                    showToast("Removed from playlist")
+                },
+                onFailure = { e -> showToast(e.message ?: "Failed to remove track.", isError = true) },
+            )
+        }
+    }
+
+    fun startImportPlaylist(url: String, customName: String?) {
+        val token = _state.value.token ?: return
+        if (url.isBlank()) {
+            _state.update { it.copy(importError = "Paste a Spotify or playlist link first.") }
+            return
+        }
+        _state.update { it.copy(importLoading = true, importError = null) }
+        viewModelScope.launch {
+            api.importPlaylist(token, url, customName).fold(
+                onSuccess = { job ->
+                    _state.update { it.copy(importJob = job, importLoading = false) }
+                    pollImportJob(job.id)
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(importLoading = false, importError = e.message ?: "Import failed.") }
+                },
+            )
+        }
+    }
+
+    private fun pollImportJob(jobId: String) {
+        val token = _state.value.token ?: return
+        importPollJob?.cancel()
+        importPollJob = viewModelScope.launch {
+            repeat(60) {
+                delay(2000L)
+                api.fetchImportJob(token, jobId).onSuccess { job ->
+                    _state.update { it.copy(importJob = job) }
+                    val done = job.status.equals("completed", true) ||
+                        job.status.equals("done", true) ||
+                        job.status.equals("failed", true)
+                    if (done) {
+                        if (!job.status.equals("failed", true)) {
+                            api.fetchPlaylists(token).onSuccess { pls ->
+                                _state.update { it.copy(playlists = pls) }
+                            }
+                            showToast("Playlist imported!")
+                        }
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadWrapped(period: String) {
+        val token = _state.value.token ?: return
+        _state.update { it.copy(wrappedPeriod = period, wrappedLoading = true) }
+        viewModelScope.launch {
+            api.fetchWrapped(token, period).fold(
+                onSuccess = { w -> _state.update { it.copy(wrapped = w, wrappedLoading = false) } },
+                onFailure = { e ->
+                    _state.update { it.copy(wrappedLoading = false) }
+                    showToast(e.message ?: "Failed to load Wrapped.", isError = true)
+                },
+            )
+        }
+    }
+
+    private fun refreshSettingsMeta() {
+        val token = _state.value.token ?: return
+        viewModelScope.launch {
+            val accs = api.fetchOAuthAccounts(token).getOrDefault(emptyList())
+            val devs = api.fetchConnectDevices(token).getOrDefault(emptyList())
+            _state.update {
+                it.copy(
+                    oauthAccounts = accs,
+                    connectDevices = devs,
+                    ytConnected = store.isYouTubeConnected(),
+                )
+            }
+        }
+    }
+
+    fun saveSettings(
+        displayName: String,
+        username: String,
+        bio: String,
+        isPublic: Boolean,
+        audioQuality: String,
+    ) {
+        val token = _state.value.token ?: return
+        _state.update { it.copy(settingsSaving = true) }
+        viewModelScope.launch {
+            api.updateMe(token, displayName, username, bio, isPublic, audioQuality).fold(
+                onSuccess = { updated ->
+                    _state.update { it.copy(user = updated, settingsSaving = false) }
+                    showToast("Settings saved.")
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(settingsSaving = false) }
+                    showToast(e.message ?: "Failed to save settings.", isError = true)
+                },
+            )
+        }
+    }
+
+    fun uploadAvatarBytes(bytes: ByteArray) {
+        val token = _state.value.token ?: return
+        _state.update { it.copy(avatarUploading = true) }
+        viewModelScope.launch {
+            api.uploadAvatar(token, bytes).fold(
+                onSuccess = { newUrl ->
+                    _state.update { st ->
+                        st.copy(
+                            avatarUploading = false,
+                            user = st.user?.copy(avatarUrl = newUrl),
+                        )
+                    }
+                    showToast("Profile picture updated!")
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(avatarUploading = false) }
+                    showToast(e.message ?: "Avatar upload failed.", isError = true)
+                },
+            )
+        }
+    }
+
+    // ─── YouTube Device Flow (Optional Reliability Boost) ───────────────────
+
+    fun startYouTubeConnect() {
+        _state.update { it.copy(ytConnecting = true, ytChallenge = null) }
+        viewModelScope.launch {
+            yt.startDeviceAuth().fold(
+                onSuccess = { ch ->
+                    _state.update { it.copy(ytChallenge = ch, ytConnecting = true) }
+                    ytPollJob?.cancel()
+                    ytPollJob = viewModelScope.launch {
+                        val deadline = System.currentTimeMillis() + ch.expiresInSecs * 1000L
+                        while (isActive && System.currentTimeMillis() < deadline) {
+                            delay(ch.intervalSecs * 1000L)
+                            val poll = yt.pollDeviceAuthOnce(ch.deviceCode)
+                            poll.fold(
+                                onSuccess = { auth ->
+                                    if (auth != null) {
+                                        _state.update {
+                                            it.copy(
+                                                ytConnected = true,
+                                                ytConnecting = false,
+                                                ytChallenge = null,
+                                                ytSkipPromptOpen = false,
+                                            )
+                                        }
+                                        showToast("YouTube account connected!")
+                                        return@launch
+                                    }
+                                },
+                                onFailure = { err ->
+                                    _state.update { it.copy(ytConnecting = false, ytChallenge = null) }
+                                    showToast(err.message ?: "YouTube sign-in failed.", isError = true)
+                                    return@launch
+                                },
+                            )
+                        }
+                    }
+                },
+                onFailure = { e ->
+                    _state.update { it.copy(ytConnecting = false) }
+                    showToast(e.message ?: "Could not start YouTube connection.", isError = true)
+                },
+            )
+        }
+    }
+
+    fun disconnectYouTube() {
+        ytPollJob?.cancel()
+        store.clearYouTubeAuth()
+        _state.update { it.copy(ytConnected = false, ytConnecting = false, ytChallenge = null) }
+        showToast("Disconnected YouTube account.")
+    }
+
+    fun dismissYtSkipPrompt() {
+        _state.update { it.copy(ytSkipPromptOpen = false, ytSkipPromptDismissed = true) }
+    }
+
+    // ─── Sheets & Overlays Helpers ──────────────────────────────────────────
+
+    fun setQueueSheetOpen(open: Boolean) {
+        _state.update { it.copy(queueSheetOpen = open) }
+    }
+
+    fun setTrackActionTarget(track: ApiTrack?) {
+        _state.update { it.copy(trackActionTarget = track) }
+    }
+
+    fun setPlaylistPickerTarget(track: ApiTrack?) {
+        _state.update { it.copy(playlistPickerTarget = track, trackActionTarget = null) }
+    }
+
+    fun showToast(msg: String, isError: Boolean = false) {
+        toastJob?.cancel()
+        val toast = ToastMessage(msg, isError)
+        _state.update { it.copy(toast = toast) }
+        toastJob = viewModelScope.launch {
+            delay(3200L)
+            _state.update { if (it.toast?.id == toast.id) it.copy(toast = null) else it }
+        }
+    }
+}

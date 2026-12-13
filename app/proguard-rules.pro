@@ -1,0 +1,2 @@
+-keep class tech.nordicproject.loom.data.** { *; }
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
