@@ -132,7 +132,12 @@ class LoomAudioController(
     }
 
     fun stop() {
-        exoPlayer?.stop()
+        pendingPlayFile = null
+        exoPlayer?.let { p ->
+            p.playWhenReady = false
+            p.stop()
+            p.clearMediaItems()
+        }
         _isPlaying.value = false
     }
 

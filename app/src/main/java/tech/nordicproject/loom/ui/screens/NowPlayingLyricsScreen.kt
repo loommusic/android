@@ -232,18 +232,33 @@ fun NowPlayingLyricsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Spacer(Modifier.height(3.dp))
-                                    val firstArtist = track.artists.firstOrNull().orEmpty()
-                                    Text(
-                                        text = track.artistLine(),
-                                        fontFamily = LoomUiFont,
-                                        fontSize = 15.sp,
-                                        color = Color.White.copy(alpha = 0.76f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.clickable(enabled = firstArtist.isNotBlank()) {
-                                            onArtistClick(firstArtist)
-                                        },
-                                    )
+                                    val artistList = track.artists.ifEmpty { listOf("Unknown artist") }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        artistList.forEachIndexed { idx, artName ->
+                                            if (idx > 0) {
+                                                Text(
+                                                    text = ", ",
+                                                    fontFamily = LoomUiFont,
+                                                    fontSize = 15.sp,
+                                                    color = Color.White.copy(alpha = 0.72f),
+                                                )
+                                            }
+                                            Text(
+                                                text = artName,
+                                                fontFamily = LoomUiFont,
+                                                fontSize = 15.sp,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable(enabled = artName != "Unknown artist") {
+                                                    onArtistClick(artName)
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                                 IconButton(onClick = onToggleLike) {
                                     Icon(

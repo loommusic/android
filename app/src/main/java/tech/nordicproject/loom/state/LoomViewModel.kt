@@ -75,6 +75,7 @@ enum class StudioSheetView {
     AudioFx,
     Equalizer,
     VisualLyrics,
+    Sleeper,
 }
 
 data class ToastMessage(
@@ -182,6 +183,9 @@ data class LoomUiState(
 
     // Studio Tools & Sheets
     val fx: AudioFxState = AudioFxState(),
+    val sleepTimerEndMs: Long? = null,
+    val sleepEndOfTrack: Boolean = false,
+    val sleepRemainingSecs: Long = 0L,
     val studioSheetOpen: Boolean = false,
     val studioSheetView: StudioSheetView = StudioSheetView.Menu,
     val queueSheetOpen: Boolean = false,
@@ -203,6 +207,7 @@ data class LoomUiState(
 ) {
     val currentPage: AppPage get() = navStack.lastOrNull() ?: AppPage.Home
     val canGoBack: Boolean get() = navStack.size > 1
+    val hasActiveSleepTimer: Boolean get() = sleepTimerEndMs != null || sleepEndOfTrack
     val remoteTargetDeviceName: String?
         get() {
             val tid = remoteTargetDeviceId ?: return null
@@ -234,7 +239,9 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         encodeDefaults = true
     }
     private val videoIdCache = mutableMapOf<String, String>()
+    private val resolvedArtistsCache = mutableMapOf<String, List<String>>()
     private var playRequestId = 0L
+    private var playJob: Job? = null
     private var lyricsRequestId = 0L
     private var pendingVisualMode: VisualLyricsMode? = null
     private var pendingSeekAfterLoadMs: Long? = null
@@ -283,6 +290,37 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                     val nowMs = System.currentTimeMillis()
                     if (st.connectOnline && nowMs - lastConnectSyncMs >= 2_000L) {
                         broadcastConnectState()
+                    }
+                }
+                // Sleep Timer (Sleeper) countdown, gentle 5s fade-out & auto-pause
+                val sleepEnd = _state.value.sleepTimerEndMs
+                if (sleepEnd != null) {
+                    val remMs = sleepEnd - System.currentTimeMillis()
+                    if (remMs <= 0L) {
+                        val remoteTarget = _state.value.remoteTargetDeviceId
+                        _state.update {
+                            it.copy(
+                                sleepTimerEndMs = null,
+                                sleepRemainingSecs = 0L,
+                                isPlaying = false,
+                            )
+                        }
+                        if (remoteTarget != null) {
+                            sendConnectCommand(remoteTarget, "pause")
+                        } else {
+                            audio.pause()
+                            audio.setVolume(1.0f)
+                            broadcastConnectState()
+                        }
+                        showToast("Sleep timer ended — playback paused")
+                    } else {
+                        if (remMs <= 5_000L && _state.value.isPlaying && _state.value.remoteTargetDeviceId == null) {
+                            audio.setVolume((remMs.toFloat() / 5_000f).coerceIn(0f, 1f))
+                        }
+                        val remSecs = (remMs + 999L) / 1000L
+                        if (remSecs != _state.value.sleepRemainingSecs) {
+                            _state.update { it.copy(sleepRemainingSecs = remSecs) }
+                        }
                     }
                 }
                 delay(if (fast) 16L else 120L)
@@ -470,6 +508,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         val tok = _state.value.token
+        playJob?.cancel()
+        playRequestId++
         stopConnectClient()
         audio.stop()
         viewModelScope.launch {
@@ -1080,13 +1120,27 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             coroutineScope {
                 val songsDef = async { api.searchTracks(token, q) }
                 val richDef = async { yt.searchRichEntities(q) }
+                val ytmSongsDef = async { yt.searchYtmSongsMeta(q) }
                 val songsRes = songsDef.await()
                 val bundle = richDef.await()
+                val ytmSongs = ytmSongsDef.await()
+                val enrichedSongs = yt.enrichTracksFromYtm(
+                    songsRes.getOrDefault(emptyList()),
+                    ytmSongs,
+                ).map { t ->
+                    if (t.artists.size > 1) {
+                        resolvedArtistsCache[t.id] = t.artists
+                        t
+                    } else {
+                        val cached = resolvedArtistsCache[t.id]
+                        if (cached != null && cached.size > t.artists.size) t.copy(artists = cached) else t
+                    }
+                }
                 _state.update { st ->
                     st.copy(
                         searchLoading = false,
                         searchBundle = bundle,
-                        searchResults = songsRes.getOrDefault(emptyList()),
+                        searchResults = enrichedSongs,
                         searchError = songsRes.exceptionOrNull()?.message,
                     )
                 }
@@ -1229,10 +1283,21 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         playTrackLocal(track, newQueue)
     }
 
-    private fun playTrackLocal(track: ApiTrack, newQueue: List<ApiTrack>? = null) {
+    private fun playTrackLocal(rawTrack: ApiTrack, newQueue: List<ApiTrack>? = null) {
         val token = _state.value.token ?: return
         playRequestId++
         val reqId = playRequestId
+
+        // Immediately split combined artist strings / extract "(feat. ...)" or cached YTM featuring artists
+        val parsedArtists = yt.extractFeatArtists(rawTrack.title, rawTrack.artists)
+        val cachedArtists = resolvedArtistsCache[rawTrack.id]
+        val bestInitialArtists = listOfNotNull(rawTrack.artists, parsedArtists, cachedArtists)
+            .maxByOrNull { it.size } ?: rawTrack.artists
+        val track = if (bestInitialArtists.size > rawTrack.artists.size) {
+            rawTrack.copy(artists = bestInitialArtists)
+        } else {
+            rawTrack
+        }
 
         // Reset temporary speed/pitch/reverb if Keep Across Tracks is off
         var fx = _state.value.fx
@@ -1263,7 +1328,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
         fetchLyricsFor(track)
 
-        viewModelScope.launch {
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
             val ytRes = yt.resolveTrackAudioToFile(track, cachedVid)
             if (playRequestId != reqId) return@launch
 
@@ -1278,14 +1344,31 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                     } else if (cached.videoId.isNotBlank()) {
                         videoIdCache[track.id] = cached.videoId
                     }
+                    val enrichedTrack = if (cached.resolvedArtists.size > track.artists.size) {
+                        resolvedArtistsCache[track.id] = cached.resolvedArtists
+                        track.copy(artists = cached.resolvedArtists)
+                    } else {
+                        track
+                    }
                     _state.update { st ->
+                        val upd: (ApiTrack) -> ApiTrack = { t ->
+                            if (t.id == track.id && enrichedTrack.artists.size > t.artists.size) {
+                                t.copy(artists = enrichedTrack.artists)
+                            } else t
+                        }
                         st.copy(
                             audioLoading = false,
+                            currentTrack = if (st.currentTrack?.id == track.id) enrichedTrack else st.currentTrack,
+                            recentTracks = st.recentTracks.map(upd),
+                            queue = st.queue.map(upd),
+                            searchResults = st.searchResults.map(upd),
+                            likedTracks = st.likedTracks.map(upd),
+                            recommendations = st.recommendations.map(upd),
                             durationMs = if (st.durationMs <= 0L && cached.durationMs > 0L) cached.durationMs else st.durationMs,
                         )
                     }
                     val resumePos = pendingSeekAfterLoadMs?.also { pendingSeekAfterLoadMs = null } ?: 0L
-                    audio.playFile(cached.file, track, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
+                    audio.playFile(cached.file, enrichedTrack, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
                     if (resumePos > 1200L) {
                         _state.update { it.copy(positionMs = resumePos) }
                     }
@@ -1337,6 +1420,13 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             if (!st.ytConnected && !st.ytSkipPromptDismissed) {
                 _state.update { it.copy(ytSkipPromptOpen = true) }
             }
+        }
+        if (st.sleepEndOfTrack) {
+            _state.update { it.copy(sleepEndOfTrack = false, isPlaying = false, positionMs = 0L) }
+            audio.setVolume(1.0f)
+            broadcastConnectState()
+            showToast("Sleep timer ended — playback paused")
+            return
         }
         if (st.repeat && cur != null) {
             playTrack(cur)
@@ -1720,6 +1810,60 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             audio.applyFx(nextFx)
             st.copy(fx = nextFx)
         }
+    }
+
+    // ─── Sleep Timer (Sleeper) ──────────────────────────────────────────────
+
+    fun setSleepTimerMinutes(mins: Int) {
+        val secs = (mins.coerceIn(1, 240) * 60L)
+        val endMs = System.currentTimeMillis() + secs * 1000L
+        audio.setVolume(1.0f)
+        _state.update {
+            it.copy(
+                sleepTimerEndMs = endMs,
+                sleepEndOfTrack = false,
+                sleepRemainingSecs = secs,
+            )
+        }
+        showToast("Sleeper set for $mins min")
+    }
+
+    fun adjustSleepTimerMinutes(deltaMins: Int) {
+        val curSecs = _state.value.sleepRemainingSecs
+        val nextSecs = (curSecs + deltaMins * 60L).coerceIn(60L, 4 * 3600L)
+        val endMs = System.currentTimeMillis() + nextSecs * 1000L
+        audio.setVolume(1.0f)
+        _state.update {
+            it.copy(
+                sleepTimerEndMs = endMs,
+                sleepEndOfTrack = false,
+                sleepRemainingSecs = nextSecs,
+            )
+        }
+    }
+
+    fun setSleepEndOfTrack() {
+        audio.setVolume(1.0f)
+        _state.update {
+            it.copy(
+                sleepTimerEndMs = null,
+                sleepEndOfTrack = true,
+                sleepRemainingSecs = 0L,
+            )
+        }
+        showToast("Sleeper: pausing after current track")
+    }
+
+    fun cancelSleepTimer() {
+        audio.setVolume(1.0f)
+        _state.update {
+            it.copy(
+                sleepTimerEndMs = null,
+                sleepEndOfTrack = false,
+                sleepRemainingSecs = 0L,
+            )
+        }
+        showToast("Sleeper turned off")
     }
 
     // ─── Likes, Playlists, Import, Wrapped, Settings ────────────────────────

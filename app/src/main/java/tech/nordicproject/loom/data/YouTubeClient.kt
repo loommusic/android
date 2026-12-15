@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -195,12 +196,82 @@ class YouTubeClient(
 
     // ─── Candidate Video Matching ───────────────────────────────────────────
 
-    private data class CandidateVideo(val videoId: String, val durationMs: Long, val score: Long)
+    private data class CandidateVideo(
+        val videoId: String,
+        val durationMs: Long,
+        val score: Long,
+        val artists: List<String> = emptyList(),
+    )
+
+    private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
+    private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray
+    private fun JsonElement?.asStr(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+    private fun splitArtistNames(raw: String): List<String> {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return emptyList()
+        return cleaned
+            .split(Regex("""\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*""", RegexOption.IGNORE_CASE))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun extractFeatArtists(title: String, existing: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        for (raw in existing) {
+            for (name in splitArtistNames(raw)) {
+                if (out.none { it.equals(name, ignoreCase = true) }) out.add(name)
+            }
+        }
+        val lower = title.lowercase()
+        for (marker in listOf("(feat. ", "(ft. ", "(feat ", "(ft ", "[feat. ", "[ft. ")) {
+            val idx = lower.indexOf(marker)
+            if (idx >= 0) {
+                val after = title.substring(idx + marker.length)
+                val endChar = if (marker.startsWith("[")) ']' else ')'
+                val slice = after.substringBefore(endChar)
+                for (name in splitArtistNames(slice)) {
+                    if (out.none { it.equals(name, ignoreCase = true) }) out.add(name)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun extractArtistsFromRuns(runs: JsonArray?): List<String> {
+        if (runs == null) return emptyList()
+        // Collect text before the first "•" / "·" metadata separator (which precedes album / plays / year)
+        val beforeBullet = StringBuilder()
+        for (el in runs) {
+            val txt = el.asObj()?.get("text").asStr() ?: continue
+            if (txt.contains("•") || txt.contains("·")) {
+                val head = txt.substringBefore("•").substringBefore("·")
+                beforeBullet.append(head)
+                break
+            }
+            beforeBullet.append(txt)
+        }
+        val trimmed = beforeBullet.toString().trim()
+        if (trimmed.equals("song", ignoreCase = true) || trimmed.equals("video", ignoreCase = true)) {
+            val full = runs.mapNotNull { it.asObj()?.get("text").asStr() }.joinToString("")
+            val seg = full.split("•", "·").map { it.trim() }.firstOrNull { s ->
+                s.isNotEmpty() &&
+                    !s.equals("song", ignoreCase = true) &&
+                    !s.equals("video", ignoreCase = true) &&
+                    !s.contains("plays", ignoreCase = true) &&
+                    !s.contains("views", ignoreCase = true) &&
+                    parseDurationText(s) == null
+            }
+            if (seg != null) return splitArtistNames(seg)
+        }
+        return splitArtistNames(trimmed)
+    }
 
     private fun collectRunsText(el: JsonElement, out: MutableList<String>) {
         when (el) {
             is JsonObject -> {
-                el["text"]?.jsonPrimitive?.contentOrNull?.let { out.add(it) }
+                el["text"].asStr()?.let { out.add(it) }
                 el.values.forEach { collectRunsText(it, out) }
             }
             is JsonArray -> el.forEach { collectRunsText(it, out) }
@@ -211,7 +282,7 @@ class YouTubeClient(
     private fun extractVideoId(el: JsonElement): String? {
         when (el) {
             is JsonObject -> {
-                val id = el["videoId"]?.jsonPrimitive?.contentOrNull
+                val id = el["videoId"].asStr()
                 if (id != null && id.length == 11) return id
                 for (v in el.values) {
                     val found = extractVideoId(v)
@@ -250,22 +321,34 @@ class YouTubeClient(
                         val tLow = targetTitle.lowercase()
                         val aLow = targetArtist.lowercase()
                         var score = 100L
-                        if (tLow.isNotEmpty() && joined.contains(tLow)) score += 45
+                        if (tLow.isNotEmpty() && joined.contains(tLow)) score += 50
                         if (aLow.isNotEmpty() && joined.contains(aLow)) score += 45
-                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 35
-                        if (joined.contains("live") && !tLow.contains("live")) score -= 30
-                        if (joined.contains("slowed") || joined.contains("sped up") ||
+                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 45
+                        if ((joined.contains("live") || joined.contains("concert") || joined.contains("session")) &&
+                            !tLow.contains("live") && !tLow.contains("concert")
+                        ) score -= 75
+                        if ((joined.contains("acoustic") && !tLow.contains("acoustic")) ||
+                            (joined.contains("cover") && !tLow.contains("cover")) ||
+                            joined.contains("karaoke") || joined.contains("instrumental") ||
+                            joined.contains("slowed") || joined.contains("sped up") ||
                             joined.contains("reverb") || joined.contains("8d audio")
-                        ) score -= 55
+                        ) score -= 70
                         if (targetDurationMs > 0 && durMs > 0) {
                             val diff = abs(targetDurationMs - durMs) / 1000L
                             score += when {
-                                diff <= 3 -> 60
-                                diff <= 8 -> 30
-                                else -> -diff.coerceAtMost(80)
+                                diff <= 2 -> 80
+                                diff <= 5 -> 50
+                                diff <= 10 -> 20
+                                else -> -diff.coerceAtMost(100)
                             }
                         }
-                        out.add(CandidateVideo(vid, durMs, score))
+                        val flexRuns = renderer.asObj()?.get("flexColumns").asArr()
+                            ?.getOrNull(1).asObj()
+                            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
+                            ?.get("text").asObj()
+                            ?.get("runs").asArr()
+                        val artists = extractArtistsFromRuns(flexRuns)
+                        out.add(CandidateVideo(vid, durMs, score, artists))
                     }
                 }
                 el.values.forEach { collectYtmCandidates(it, targetTitle, targetArtist, targetDurationMs, out) }
@@ -286,33 +369,36 @@ class YouTubeClient(
             is JsonObject -> {
                 val r = el["videoRenderer"] as? JsonObject
                 if (r != null) {
-                    val vid = r["videoId"]?.jsonPrimitive?.contentOrNull
+                    val vid = r["videoId"].asStr()
                     if (vid != null && vid.length == 11) {
-                        val title = r["title"]?.jsonObject?.get("runs")?.jsonArray
-                            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val owner = r["ownerText"]?.jsonObject?.get("runs")?.jsonArray
-                            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val durMs = r["lengthText"]?.jsonObject?.get("simpleText")
-                            ?.jsonPrimitive?.contentOrNull?.let(::parseDurationText) ?: 0L
+                        val title = r["title"].asObj()?.get("runs").asArr()
+                            ?.firstOrNull().asObj()?.get("text").asStr().orEmpty()
+                        val owner = r["ownerText"].asObj()?.get("runs").asArr()
+                            ?.firstOrNull().asObj()?.get("text").asStr().orEmpty()
+                        val durMs = r["lengthText"].asObj()?.get("simpleText")
+                            .asStr()?.let(::parseDurationText) ?: 0L
                         val joined = "$title $owner".lowercase()
                         val tLow = targetTitle.lowercase()
                         val aLow = targetArtist.lowercase()
                         var score = 80L
                         if (tLow.isNotEmpty() && joined.contains(tLow)) score += 50
                         if (aLow.isNotEmpty() && joined.contains(aLow)) score += 50
-                        if (joined.contains("official")) score += 20
-                        if (joined.contains("live") && !tLow.contains("live")) score -= 40
-                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 40
+                        if (owner.contains("Topic", ignoreCase = true) || joined.contains("official audio")) score += 45
+                        if (joined.contains("official")) score += 15
+                        if ((joined.contains("live") || joined.contains("concert") || joined.contains("festival")) &&
+                            !tLow.contains("live") && !tLow.contains("concert")
+                        ) score -= 85
+                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 55
                         if (joined.contains("slowed") || joined.contains("sped up") ||
                             joined.contains("cover") || joined.contains("karaoke") ||
-                            joined.contains("instrumental")
-                        ) score -= 60
+                            joined.contains("instrumental") || (joined.contains("acoustic") && !tLow.contains("acoustic"))
+                        ) score -= 70
                         if (targetDurationMs > 0 && durMs > 0) {
                             val diff = abs(targetDurationMs - durMs) / 1000L
                             score += when {
-                                diff <= 5 -> 60
-                                diff <= 12 -> 30
-                                else -> -diff.coerceAtMost(90)
+                                diff <= 3 -> 75
+                                diff <= 8 -> 40
+                                else -> -diff.coerceAtMost(100)
                             }
                         }
                         out.add(CandidateVideo(vid, durMs, score))
@@ -325,10 +411,13 @@ class YouTubeClient(
         }
     }
 
-    suspend fun findYouTubeVideoCandidates(track: ApiTrack): List<String> = withContext(Dispatchers.IO) {
+    private suspend fun findYouTubeVideoCandidatesWithMeta(
+        track: ApiTrack,
+    ): Pair<List<String>, List<String>> = withContext(Dispatchers.IO) {
         val artist = track.artists.firstOrNull().orEmpty()
         val query = "${track.title} $artist".trim()
         val results = mutableListOf<String>()
+        var resolvedArtists = emptyList<String>()
 
         // 1. YouTube Music WEB_REMIX search (official Songs)
         runCatching {
@@ -349,7 +438,12 @@ class YouTubeClient(
                     val cands = mutableListOf<CandidateVideo>()
                     collectYtmCandidates(root, track.title, artist, track.durationMs, cands)
                     cands.sortByDescending { it.score }
-                    cands.firstOrNull()?.let { results.add(it.videoId) }
+                    cands.firstOrNull()?.let { best ->
+                        if (best.artists.isNotEmpty()) resolvedArtists = best.artists
+                    }
+                    cands.take(2).forEach { c ->
+                        if (c.videoId !in results) results.add(c.videoId)
+                    }
                 }
             }
         }
@@ -365,7 +459,7 @@ class YouTubeClient(
                         put("gl", "US")
                     })
                 })
-                put("query", "$query official")
+                put("query", "$query official audio")
             }.toString()
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
@@ -385,8 +479,11 @@ class YouTubeClient(
             }
         }
 
-        results
+        results to resolvedArtists
     }
+
+    suspend fun findYouTubeVideoCandidates(track: ApiTrack): List<String> =
+        findYouTubeVideoCandidatesWithMeta(track).first
 
     // ─── Audio Stream Resolution & Reliable 1 MiB Chunked Caching ───────────
 
@@ -691,6 +788,7 @@ class YouTubeClient(
         val file: File,
         val durationMs: Long,
         val isPartialPreview: Boolean,
+        val resolvedArtists: List<String> = emptyList(),
     )
 
     private fun writeAudioCache(videoId: String, bytes: ByteArray): File {
@@ -749,14 +847,17 @@ class YouTubeClient(
             tryVid(cachedVid)?.let { return@withContext Result.success(it) }
         }
 
-        for (vid in findYouTubeVideoCandidates(track)) {
-            tryVid(vid)?.let { return@withContext Result.success(it) }
+        val (candidates, ytmArtists) = findYouTubeVideoCandidatesWithMeta(track)
+        for (vid in candidates) {
+            tryVid(vid)?.let {
+                return@withContext Result.success(it.copy(resolvedArtists = ytmArtists))
+            }
         }
 
         bestPartial?.let { (vid, resolved, bytes) ->
             val file = writeAudioCache("${vid}_partial", bytes)
             return@withContext Result.success(
-                CachedTrackAudio(vid, file, resolved.durationMs, true)
+                CachedTrackAudio(vid, file, resolved.durationMs, true, ytmArtists)
             )
         }
 
@@ -815,27 +916,26 @@ class YouTubeClient(
             is JsonObject -> {
                 val r = el["playlistPanelVideoRenderer"] as? JsonObject
                 if (r != null) {
-                    val vid = r["videoId"]?.jsonPrimitive?.contentOrNull
+                    val vid = r["videoId"].asStr()
                     if (vid != null && vid.length == 11 && seen.add(vid)) {
-                        val title = r["title"]?.jsonObject?.get("runs")?.jsonArray
-                            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val byline = r["longBylineText"]?.jsonObject?.get("runs")?.jsonArray
-                            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-                            ?: r["shortBylineText"]?.jsonObject?.get("runs")?.jsonArray
-                                ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-                            ?: "Unknown artist"
-                        val dur = r["lengthText"]?.jsonObject?.get("runs")?.jsonArray
-                            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                        val title = r["title"].asObj()?.get("runs").asArr()
+                            ?.firstOrNull().asObj()?.get("text").asStr()?.trim().orEmpty()
+                        val artistsList = extractArtistsFromRuns(
+                            r["longBylineText"].asObj()?.get("runs").asArr()
+                                ?: r["shortBylineText"].asObj()?.get("runs").asArr()
+                        ).ifEmpty { listOf("Unknown artist") }
+                        val dur = r["lengthText"].asObj()?.get("runs").asArr()
+                            ?.firstOrNull().asObj()?.get("text").asStr()
                             ?.let(::parseDurationText) ?: 0L
-                        val cover = r["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
-                            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                        val cover = r["thumbnail"].asObj()?.get("thumbnails").asArr()
+                            ?.lastOrNull().asObj()?.get("url").asStr()
                             ?.let(::upgradeThumb)
                         if (title.isNotEmpty()) {
                             out.add(
                                 vid to ApiTrack(
                                     id = "yt:$vid",
                                     title = title,
-                                    artists = listOf(byline.trim()),
+                                    artists = artistsList,
                                     album = null,
                                     durationMs = dur,
                                     coverUrl = cover,
@@ -899,26 +999,26 @@ class YouTubeClient(
     // ─── Multi-Entity Search (Artists, Albums, Playlists) ───────────────────
 
     private fun extractThumbFromObj(obj: JsonObject): String? {
-        val t1 = obj["thumbnail"]?.jsonObject?.get("musicThumbnailRenderer")?.jsonObject
-            ?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
-            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-        val t2 = obj["thumbnailRenderer"]?.jsonObject?.get("musicThumbnailRenderer")?.jsonObject
-            ?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
-            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        val t1 = obj["thumbnail"].asObj()?.get("musicThumbnailRenderer").asObj()
+            ?.get("thumbnail").asObj()?.get("thumbnails").asArr()
+            ?.lastOrNull().asObj()?.get("url").asStr()
+        val t2 = obj["thumbnailRenderer"].asObj()?.get("musicThumbnailRenderer").asObj()
+            ?.get("thumbnail").asObj()?.get("thumbnails").asArr()
+            ?.lastOrNull().asObj()?.get("url").asStr()
         return upgradeThumb(t1 ?: t2)
     }
 
     private fun extractBrowseIdFromNav(obj: JsonObject): String? {
-        return obj["navigationEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject
-            ?.get("browseId")?.jsonPrimitive?.contentOrNull
+        return obj["navigationEndpoint"].asObj()?.get("browseEndpoint").asObj()
+            ?.get("browseId").asStr()
     }
 
     private fun extractFlexColText(renderer: JsonObject, colIdx: Int): String {
-        val cols = renderer["flexColumns"]?.jsonArray ?: return ""
-        val col = cols.getOrNull(colIdx)?.jsonObject
-            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject ?: return ""
-        val runs = col["text"]?.jsonObject?.get("runs")?.jsonArray ?: return ""
-        return runs.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }.joinToString("")
+        val cols = renderer["flexColumns"].asArr() ?: return ""
+        val col = cols.getOrNull(colIdx).asObj()
+            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj() ?: return ""
+        val runs = col["text"].asObj()?.get("runs").asArr() ?: return ""
+        return runs.mapNotNull { it.asObj()?.get("text").asStr() }.joinToString("")
     }
 
     private fun collectArtistsFromSearch(
@@ -1049,19 +1149,106 @@ class YouTubeClient(
         )
     }
 
+    private fun collectYtmSongsMeta(
+        el: JsonElement,
+        out: MutableList<Triple<String, List<String>, String>>,
+        seen: MutableSet<String>,
+    ) {
+        when (el) {
+            is JsonObject -> {
+                val r = el["musicResponsiveListItemRenderer"].asObj()
+                if (r != null) {
+                    val vid = extractVideoId(r)
+                    if (vid != null && seen.add(vid)) {
+                        val cols = r["flexColumns"].asArr()
+                        val title = cols?.getOrNull(0).asObj()
+                            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
+                            ?.get("text").asObj()
+                            ?.get("runs").asArr()
+                            ?.firstOrNull().asObj()
+                            ?.get("text").asStr().orEmpty().trim()
+                        val artistRuns = cols?.getOrNull(1).asObj()
+                            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
+                            ?.get("text").asObj()
+                            ?.get("runs").asArr()
+                        val artists = extractArtistsFromRuns(artistRuns)
+                        if (title.isNotEmpty() && artists.isNotEmpty()) {
+                            out.add(Triple(title, artists, vid))
+                        }
+                    }
+                }
+                el.values.forEach { collectYtmSongsMeta(it, out, seen) }
+            }
+            is JsonArray -> el.forEach { collectYtmSongsMeta(it, out, seen) }
+            else -> {}
+        }
+    }
+
+    suspend fun searchYtmSongsMeta(query: String): List<Triple<String, List<String>, String>> =
+        withContext(Dispatchers.IO) {
+            val q = query.trim()
+            if (q.isEmpty()) return@withContext emptyList()
+            val out = mutableListOf<Triple<String, List<String>, String>>()
+            val seen = mutableSetOf<String>()
+            postYtm(
+                "search",
+                buildJsonObject {
+                    put("context", ytmClientContext())
+                    put("query", q)
+                    put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D")
+                },
+            )?.let { collectYtmSongsMeta(it, out, seen) }
+            out
+        }
+
+    private fun normalizeMatchTitle(s: String): String {
+        val base = s.lowercase().substringBefore("(").substringBefore("[")
+        return base.replace(Regex("[^\\p{L}\\p{N}\\s]"), "")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+    }
+
+    fun enrichTracksFromYtm(
+        tracks: List<ApiTrack>,
+        ytmSongs: List<Triple<String, List<String>, String>>,
+    ): List<ApiTrack> = tracks.map { track ->
+        val parsed = extractFeatArtists(track.title, track.artists)
+        var t = if (parsed.size > track.artists.size) track.copy(artists = parsed) else track
+        val normT = normalizeMatchTitle(t.title)
+        val primaryArtist = t.artists.firstOrNull()?.lowercase().orEmpty()
+        if (normT.isNotEmpty() && primaryArtist.isNotEmpty()) {
+            val match = ytmSongs.firstOrNull { (ytTitle, ytArtists, _) ->
+                if (ytArtists.size <= t.artists.size) return@firstOrNull false
+                val normY = normalizeMatchTitle(ytTitle)
+                val titleOk = normY == normT ||
+                    (normT.length >= 4 && (normY.contains(normT) || normT.contains(normY)))
+                val artistOk = ytArtists.any { a ->
+                    val al = a.lowercase()
+                    al == primaryArtist || al.contains(primaryArtist) || primaryArtist.contains(al)
+                }
+                titleOk && artistOk
+            }
+            if (match != null) {
+                t = t.copy(artists = match.second)
+            }
+        }
+        t
+    }
+
     // ─── Artist Detail Page & Album / Playlist Detail Page ──────────────────
 
     private fun parseListTrack(r: JsonObject, fallbackArtist: String?, fallbackCover: String?): ApiTrack? {
         val vid = extractVideoId(r) ?: return null
         val title = extractFlexColText(r, 0).trim().ifEmpty { return null }
         val col1 = extractFlexColText(r, 1).trim()
-        val artists = col1.split("•", "·")
+        val firstSegment = col1.split("•", "·")
             .map { it.trim() }
-            .filter {
+            .firstOrNull {
                 it.isNotEmpty() && !it.contains("plays", true) && !it.contains("views", true) &&
+                    !it.equals("Song", true) && !it.equals("Video", true) &&
                     parseDurationText(it) == null
             }
-            .take(1)
+        val artists = firstSegment?.let(::splitArtistNames).orEmpty()
             .ifEmpty { listOfNotNull(fallbackArtist?.takeIf { it.isNotBlank() }) }
             .ifEmpty { listOf("Unknown artist") }
         val allTexts = mutableListOf<String>()
@@ -1155,31 +1342,31 @@ class YouTubeClient(
                 },
             )?.jsonObject ?: error("Could not load artist page.")
 
-            val header = root["header"]?.jsonObject?.get("musicImmersiveHeaderRenderer")?.jsonObject
-                ?: root["header"]?.jsonObject?.get("musicVisualHeaderRenderer")?.jsonObject
-                ?: root["header"]?.jsonObject?.values?.firstOrNull() as? JsonObject
+            val header = root["header"].asObj()?.get("musicImmersiveHeaderRenderer").asObj()
+                ?: root["header"].asObj()?.get("musicVisualHeaderRenderer").asObj()
+                ?: root["header"].asObj()?.values?.firstOrNull() as? JsonObject
 
-            val name = header?.get("title")?.jsonObject?.get("runs")?.jsonArray
-                ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.trim()
+            val name = header?.get("title").asObj()?.get("runs").asArr()
+                ?.firstOrNull().asObj()?.get("text").asStr()?.trim()
                 ?: "Artist"
-            val desc = header?.get("description")?.jsonObject?.get("runs")?.jsonArray
-                ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+            val desc = header?.get("description").asObj()?.get("runs").asArr()
+                ?.mapNotNull { it.asObj()?.get("text").asStr() }
                 ?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
-            val monthly = header?.get("monthlyListenerCount")?.jsonObject?.get("runs")?.jsonArray
-                ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+            val monthly = header?.get("monthlyListenerCount").asObj()?.get("runs").asArr()
+                ?.mapNotNull { it.asObj()?.get("text").asStr() }
                 ?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
-            val subs = header?.get("subscriptionButton")?.jsonObject
-                ?.get("subscribeButtonRenderer")?.jsonObject
-                ?.get("longSubscriberCountText")?.jsonObject?.get("runs")?.jsonArray
-                ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-                ?: header?.get("subscriptionButton")?.jsonObject
-                    ?.get("subscribeButtonRenderer")?.jsonObject
-                    ?.get("shortSubscriberCountText")?.jsonObject?.get("runs")?.jsonArray
-                    ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+            val subs = header?.get("subscriptionButton").asObj()
+                ?.get("subscribeButtonRenderer").asObj()
+                ?.get("longSubscriberCountText").asObj()?.get("runs").asArr()
+                ?.firstOrNull().asObj()?.get("text").asStr()
+                ?: header?.get("subscriptionButton").asObj()
+                    ?.get("subscribeButtonRenderer").asObj()
+                    ?.get("shortSubscriberCountText").asObj()?.get("runs").asArr()
+                    ?.firstOrNull().asObj()?.get("text").asStr()
 
-            val rawThumb = header?.get("thumbnail")?.jsonObject?.get("musicThumbnailRenderer")?.jsonObject
-                ?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
-                ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            val rawThumb = header?.get("thumbnail").asObj()?.get("musicThumbnailRenderer").asObj()
+                ?.get("thumbnail").asObj()?.get("thumbnails").asArr()
+                ?.lastOrNull().asObj()?.get("url").asStr()
 
             val topSongs = mutableListOf<ApiTrack>()
             collectTracksFromElement(root, name, upgradeThumb(rawThumb), topSongs, mutableSetOf())

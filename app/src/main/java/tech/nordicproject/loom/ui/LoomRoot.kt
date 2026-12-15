@@ -265,7 +265,7 @@ fun LoomRoot(
                             audioLoading = state.audioLoading,
                             positionMs = state.positionMs,
                             durationMs = state.durationMs,
-                            hasActiveFx = state.fx.hasAnyActiveFx,
+                            hasActiveFx = state.fx.hasAnyActiveFx || state.hasActiveSleepTimer,
                             remoteDeviceName = state.remoteTargetDeviceName,
                             hasOtherDevices = state.connectDevices.size > 1,
                             onOpenNowPlaying = { viewModel.openNowPlaying(showLyrics = false) },
@@ -338,6 +338,10 @@ fun LoomRoot(
                         onSetEqBand = viewModel::setEqBand,
                         onResetEq = viewModel::resetEq,
                         onOpenVisualMode = viewModel::openVisualLyricsMode,
+                        onSetSleepMinutes = viewModel::setSleepTimerMinutes,
+                        onAdjustSleepMinutes = viewModel::adjustSleepTimerMinutes,
+                        onSetSleepEndOfTrack = viewModel::setSleepEndOfTrack,
+                        onCancelSleepTimer = viewModel::cancelSleepTimer,
                     )
                 }
 

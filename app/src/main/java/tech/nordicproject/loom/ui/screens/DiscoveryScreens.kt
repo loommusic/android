@@ -79,7 +79,7 @@ fun ArtistScreen(
     val artist = state.activeArtist
     if (artist == null) {
         Column(Modifier.fillMaxSize().background(LoomColors.BgWhite).statusBarsPadding().padding(20.dp)) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary) }
             Text(state.artistError ?: "Artist unavailable.", color = LoomColors.TextSecondary)
         }
         return
@@ -379,7 +379,7 @@ fun CollectionDetailScreen(
     val col = state.activeCollection
     if (col == null) {
         Column(Modifier.fillMaxSize().background(LoomColors.BgWhite).statusBarsPadding().padding(20.dp)) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary) }
             Text(state.collectionError ?: "Collection unavailable.", color = LoomColors.TextSecondary)
         }
         return

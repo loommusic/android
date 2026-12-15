@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,6 +94,10 @@ fun StudioToolsSheet(
     onSetEqBand: (Int, Float) -> Unit,
     onResetEq: () -> Unit,
     onOpenVisualMode: (VisualLyricsMode) -> Unit,
+    onSetSleepMinutes: (Int) -> Unit,
+    onAdjustSleepMinutes: (Int) -> Unit,
+    onSetSleepEndOfTrack: () -> Unit,
+    onCancelSleepTimer: () -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -140,6 +145,21 @@ fun StudioToolsSheet(
                             active = state.visualOpen,
                             onClick = { onSelectView(StudioSheetView.VisualLyrics) },
                         )
+                        val sleepBadge = when {
+                            state.sleepTimerEndMs != null -> {
+                                val s = state.sleepRemainingSecs
+                                "%02d:%02d".format(s / 60, s % 60)
+                            }
+                            state.sleepEndOfTrack -> "Track end"
+                            else -> "Off"
+                        }
+                        CompactToolTile(
+                            icon = Icons.Rounded.Bedtime,
+                            title = "Sleeper",
+                            badge = sleepBadge,
+                            active = state.hasActiveSleepTimer,
+                            onClick = { onSelectView(StudioSheetView.Sleeper) },
+                        )
                     }
                 }
 
@@ -174,6 +194,17 @@ fun StudioToolsSheet(
                         hasSyllableLyrics = hasSyllableLyrics,
                         onBack = { onSelectView(StudioSheetView.Menu) },
                         onSelectMode = onOpenVisualMode,
+                    )
+                }
+
+                StudioSheetView.Sleeper -> {
+                    SleeperPanel(
+                        state = state,
+                        onBack = { onSelectView(StudioSheetView.Menu) },
+                        onSetMinutes = onSetSleepMinutes,
+                        onAdjustMinutes = onAdjustSleepMinutes,
+                        onSetEndOfTrack = onSetSleepEndOfTrack,
+                        onCancel = onCancelSleepTimer,
                     )
                 }
             }
@@ -262,7 +293,7 @@ private fun AudioFxPanel(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(6.dp))
                 Text("Audio FX", fontFamily = LoomDisplayFont, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -412,7 +443,7 @@ private fun EqualizerPanel(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(6.dp))
                 Text("10-Band EQ", fontFamily = LoomDisplayFont, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -565,7 +596,7 @@ private fun VisualLyricsPickerPanel(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(6.dp))
                 Text("Visual Lyrics", fontFamily = LoomDisplayFont, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -688,6 +719,185 @@ private fun VisualLyricsPickerPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SleeperPanel(
+    state: LoomUiState,
+    onBack: () -> Unit,
+    onSetMinutes: (Int) -> Unit,
+    onAdjustMinutes: (Int) -> Unit,
+    onSetEndOfTrack: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val active = state.hasActiveSleepTimer
+    val hasCountdown = state.sleepTimerEndMs != null
+    val remSecs = state.sleepRemainingSecs
+    val countdownText = when {
+        hasCountdown -> {
+            val h = remSecs / 3600
+            val m = (remSecs % 3600) / 60
+            val s = remSecs % 60
+            if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        }
+        state.sleepEndOfTrack -> "End of current track"
+        else -> "Timer Off"
+    }
+    val presets = listOf(10, 15, 30, 45, 60, 90)
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = LoomColors.TextPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Sleeper",
+                    fontFamily = LoomDisplayFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = LoomColors.TextPrimary,
+                )
+            }
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LoomColors.DangerBg)
+                        .clickable(onClick = onCancel)
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "Turn Off",
+                        fontFamily = LoomUiFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = LoomColors.Danger,
+                    )
+                }
+            }
+        }
+
+        // Countdown Hero Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (active) LoomColors.BrandTint else LoomColors.BgAlabaster)
+                .border(
+                    width = 1.dp,
+                    color = if (active) LoomColors.BrandPrimary else LoomColors.BorderSubtle,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = countdownText,
+                fontFamily = LoomDisplayFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (hasCountdown) 30.sp else 18.sp,
+                color = if (active) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+            )
+            Text(
+                text = if (active) {
+                    "Music will fade out gently and pause automatically."
+                } else {
+                    "Choose a duration to auto-pause before sleep."
+                },
+                fontFamily = LoomUiFont,
+                fontSize = 12.sp,
+                color = LoomColors.TextMuted,
+            )
+            if (hasCountdown) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(-5 to "-5 min", 5 to "+5 min").forEach { (delta, lbl) ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LoomColors.BgWhite)
+                                .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(10.dp))
+                                .clickable { onAdjustMinutes(delta) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = lbl,
+                                fontFamily = LoomUiFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = LoomColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2x3 Quick Duration Presets
+        presets.chunked(3).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { mins ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LoomColors.BgAlabaster)
+                            .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(12.dp))
+                            .clickable { onSetMinutes(mins) }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "$mins min",
+                            fontFamily = LoomUiFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = LoomColors.TextPrimary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // End of Track Button
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (state.sleepEndOfTrack) LoomColors.BrandPrimary else LoomColors.BgAlabaster)
+                .border(
+                    width = 1.dp,
+                    color = if (state.sleepEndOfTrack) LoomColors.BrandPrimary else LoomColors.BorderDefault,
+                    shape = RoundedCornerShape(12.dp),
+                )
+                .clickable(onClick = onSetEndOfTrack)
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Stop at end of current track",
+                fontFamily = LoomUiFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = if (state.sleepEndOfTrack) Color.White else LoomColors.TextPrimary,
+            )
         }
     }
 }
