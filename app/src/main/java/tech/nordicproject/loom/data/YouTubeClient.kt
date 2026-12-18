@@ -300,6 +300,68 @@ class YouTubeClient(
         return null
     }
 
+    private fun foldDiacritics(s: String): String {
+        val norm = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+        return norm.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace("œ", "oe", ignoreCase = true)
+            .replace("æ", "ae", ignoreCase = true)
+            .lowercase()
+    }
+
+    private fun normalizeForScoring(s: String): String {
+        val folded = foldDiacritics(s)
+        val base = folded.substringBefore("(").substringBefore("[")
+        return base.replace(Regex("[^a-z0-9\\s]"), " ")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+    }
+
+    private fun scoreTitleAndArtist(
+        candTitle: String,
+        candAllText: String,
+        targetTitle: String,
+        targetArtist: String,
+    ): Long {
+        val tNorm = normalizeForScoring(targetTitle)
+        val aNorm = normalizeForScoring(targetArtist)
+        val ctNorm = normalizeForScoring(candTitle)
+        val allNorm = foldDiacritics(candAllText)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+
+        var score = 0L
+        if (tNorm.isNotEmpty()) {
+            when {
+                ctNorm == tNorm -> score += 140
+                ctNorm.contains(tNorm) || allNorm.contains(tNorm) -> score += 105
+                else -> {
+                    val tWords = tNorm.split(" ").filter { it.length >= 2 }
+                    val matched = tWords.count { allNorm.contains(it) }
+                    if (tWords.isNotEmpty() && matched * 4 >= tWords.size * 3) {
+                        score += 70
+                    } else {
+                        score -= 220
+                    }
+                }
+            }
+        }
+        if (aNorm.isNotEmpty()) {
+            if (allNorm.contains(aNorm)) {
+                score += 90
+            } else {
+                val aWords = aNorm.split(" ").filter { it.length >= 2 }
+                val matched = aWords.count { allNorm.contains(it) }
+                if (aWords.isNotEmpty() && matched * 2 >= aWords.size) {
+                    score += 45
+                } else {
+                    score -= 150
+                }
+            }
+        }
+        return score
+    }
+
     private fun collectYtmCandidates(
         el: JsonElement,
         targetTitle: String,
@@ -317,13 +379,19 @@ class YouTubeClient(
                         collectRunsText(renderer, texts)
                         var durMs = 0L
                         for (t in texts) parseDurationText(t)?.let { durMs = it }
-                        val joined = texts.joinToString(" ").lowercase()
-                        val tLow = targetTitle.lowercase()
-                        val aLow = targetArtist.lowercase()
-                        var score = 100L
-                        if (tLow.isNotEmpty() && joined.contains(tLow)) score += 50
-                        if (aLow.isNotEmpty() && joined.contains(aLow)) score += 45
-                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 45
+                        val cols = renderer.asObj()?.get("flexColumns").asArr()
+                        val candTitle = cols?.getOrNull(0).asObj()
+                            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
+                            ?.get("text").asObj()
+                            ?.get("runs").asArr()
+                            ?.firstOrNull().asObj()
+                            ?.get("text").asStr().orEmpty()
+                        val allText = texts.joinToString(" ")
+                        val joined = foldDiacritics(allText)
+                        val tLow = foldDiacritics(targetTitle)
+                        // 145 base = 100 + 45 official YTM studio bonus
+                        var score = 145L + scoreTitleAndArtist(candTitle, allText, targetTitle, targetArtist)
+                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 60
                         if ((joined.contains("live") || joined.contains("concert") || joined.contains("session")) &&
                             !tLow.contains("live") && !tLow.contains("concert")
                         ) score -= 75
@@ -331,19 +399,19 @@ class YouTubeClient(
                             (joined.contains("cover") && !tLow.contains("cover")) ||
                             joined.contains("karaoke") || joined.contains("instrumental") ||
                             joined.contains("slowed") || joined.contains("sped up") ||
-                            joined.contains("reverb") || joined.contains("8d audio")
-                        ) score -= 70
+                            joined.contains("reverb") || joined.contains("nightcore") ||
+                            joined.contains("8d audio")
+                        ) score -= 75
                         if (targetDurationMs > 0 && durMs > 0) {
                             val diff = abs(targetDurationMs - durMs) / 1000L
                             score += when {
-                                diff <= 2 -> 80
-                                diff <= 5 -> 50
-                                diff <= 10 -> 20
-                                else -> -diff.coerceAtMost(100)
+                                diff <= 3 -> 80
+                                diff <= 8 -> 50
+                                diff <= 15 -> 20
+                                else -> -diff.coerceAtMost(90)
                             }
                         }
-                        val flexRuns = renderer.asObj()?.get("flexColumns").asArr()
-                            ?.getOrNull(1).asObj()
+                        val flexRuns = cols?.getOrNull(1).asObj()
                             ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
                             ?.get("text").asObj()
                             ?.get("runs").asArr()
@@ -377,28 +445,40 @@ class YouTubeClient(
                             ?.firstOrNull().asObj()?.get("text").asStr().orEmpty()
                         val durMs = r["lengthText"].asObj()?.get("simpleText")
                             .asStr()?.let(::parseDurationText) ?: 0L
-                        val joined = "$title $owner".lowercase()
-                        val tLow = targetTitle.lowercase()
-                        val aLow = targetArtist.lowercase()
-                        var score = 80L
-                        if (tLow.isNotEmpty() && joined.contains(tLow)) score += 50
-                        if (aLow.isNotEmpty() && joined.contains(aLow)) score += 50
-                        if (owner.contains("Topic", ignoreCase = true) || joined.contains("official audio")) score += 45
-                        if (joined.contains("official")) score += 15
-                        if ((joined.contains("live") || joined.contains("concert") || joined.contains("festival")) &&
+                        val allText = "$title $owner"
+                        val joined = foldDiacritics(allText)
+                        val tLow = foldDiacritics(targetTitle)
+                        var score = 80L + scoreTitleAndArtist(title, allText, targetTitle, targetArtist)
+                        if (owner.contains("Topic", ignoreCase = true) ||
+                            joined.contains("official audio") ||
+                            joined.contains("audio officiel")
+                        ) {
+                            score += 35
+                        } else if (joined.contains("official") || joined.contains("officiel")) {
+                            score += 12
+                        }
+                        if (joined.contains("non-officiel") || joined.contains("non officiel")) {
+                            score -= 25
+                        }
+                        if ((joined.contains("live") || joined.contains("concert") ||
+                                joined.contains("festival") || joined.contains("zenith") ||
+                                joined.contains("accorhotels") || joined.contains("bercy")) &&
                             !tLow.contains("live") && !tLow.contains("concert")
-                        ) score -= 85
-                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 55
+                        ) score -= 90
+                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 65
                         if (joined.contains("slowed") || joined.contains("sped up") ||
-                            joined.contains("cover") || joined.contains("karaoke") ||
-                            joined.contains("instrumental") || (joined.contains("acoustic") && !tLow.contains("acoustic"))
-                        ) score -= 70
+                            joined.contains("reverb") || joined.contains("nightcore") ||
+                            (joined.contains("cover") && !tLow.contains("cover")) ||
+                            joined.contains("karaoke") || joined.contains("instrumental") ||
+                            (joined.contains("acoustic") && !tLow.contains("acoustic"))
+                        ) score -= 75
                         if (targetDurationMs > 0 && durMs > 0) {
                             val diff = abs(targetDurationMs - durMs) / 1000L
                             score += when {
-                                diff <= 3 -> 75
-                                diff <= 8 -> 40
-                                else -> -diff.coerceAtMost(100)
+                                diff <= 3 -> 80
+                                diff <= 8 -> 50
+                                diff <= 15 -> 20
+                                else -> -diff.coerceAtMost(90)
                             }
                         }
                         out.add(CandidateVideo(vid, durMs, score))
@@ -416,7 +496,7 @@ class YouTubeClient(
     ): Pair<List<String>, List<String>> = withContext(Dispatchers.IO) {
         val artist = track.artists.firstOrNull().orEmpty()
         val query = "${track.title} $artist".trim()
-        val results = mutableListOf<String>()
+        val pooled = mutableListOf<CandidateVideo>()
         var resolvedArtists = emptyList<String>()
 
         // 1. YouTube Music WEB_REMIX search (official Songs)
@@ -439,16 +519,16 @@ class YouTubeClient(
                     collectYtmCandidates(root, track.title, artist, track.durationMs, cands)
                     cands.sortByDescending { it.score }
                     cands.firstOrNull()?.let { best ->
-                        if (best.artists.isNotEmpty()) resolvedArtists = best.artists
+                        if (best.score >= 180L && best.artists.isNotEmpty()) {
+                            resolvedArtists = best.artists
+                        }
                     }
-                    cands.take(2).forEach { c ->
-                        if (c.videoId !in results) results.add(c.videoId)
-                    }
+                    pooled.addAll(cands.take(4))
                 }
             }
         }
 
-        // 2. Standard YouTube WEB official fallback candidates
+        // 2. Standard YouTube WEB search (rescues LOGIN_REQUIRED Topic uploads & tracks missing from YTM Songs!)
         runCatching {
             val payload = buildJsonObject {
                 put("context", buildJsonObject {
@@ -459,7 +539,7 @@ class YouTubeClient(
                         put("gl", "US")
                     })
                 })
-                put("query", "$query official audio")
+                put("query", query)
             }.toString()
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
@@ -472,10 +552,18 @@ class YouTubeClient(
                     val cands = mutableListOf<CandidateVideo>()
                     collectWebCandidates(root, track.title, artist, track.durationMs, cands)
                     cands.sortByDescending { it.score }
-                    for (c in cands.take(3)) {
-                        if (c.videoId !in results) results.add(c.videoId)
-                    }
+                    pooled.addAll(cands.take(5))
                 }
+            }
+        }
+
+        // Rank YTM + Web candidates together by unified score so mismatched YTM tracks never beat exact Web matches
+        pooled.sortByDescending { it.score }
+        val results = mutableListOf<String>()
+        for (c in pooled) {
+            if (c.videoId !in results) {
+                results.add(c.videoId)
+                if (results.size >= 5) break
             }
         }
 
