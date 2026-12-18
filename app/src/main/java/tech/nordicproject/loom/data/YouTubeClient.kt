@@ -922,6 +922,114 @@ class YouTubeClient(
         }.getOrNull()
     }
 
+    /**
+     * Combine fMP4 HLS init (`ftyp` + `moov`) and media segments (`styp` + `sidx` + `moof` + `mdat`)
+     * into a single spec-compliant fMP4 with ONE unified `sidx` covering all segments so ExoPlayer
+     * immediately sees the exact full duration and seeks accurately to any timestamp!
+     */
+    private fun assembleFmp4WithUnifiedSidx(initBytes: ByteArray, segments: List<ByteArray>): ByteArray {
+        fun u32(b: ByteArray, o: Int): Long =
+            ((b[o].toLong() and 0xFF) shl 24) or
+                ((b[o + 1].toLong() and 0xFF) shl 16) or
+                ((b[o + 2].toLong() and 0xFF) shl 8) or
+                (b[o + 3].toLong() and 0xFF)
+
+        fun u16(b: ByteArray, o: Int): Int =
+            ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
+
+        fun writeU32(out: java.io.ByteArrayOutputStream, v: Long) {
+            out.write(((v ushr 24) and 0xFF).toInt())
+            out.write(((v ushr 16) and 0xFF).toInt())
+            out.write(((v ushr 8) and 0xFF).toInt())
+            out.write((v and 0xFF).toInt())
+        }
+
+        fun writeU16(out: java.io.ByteArrayOutputStream, v: Int) {
+            out.write((v ushr 8) and 0xFF)
+            out.write(v and 0xFF)
+        }
+
+        var refId = 1L
+        var timescale = 44100L
+        var earliestPts = 0L
+        var gotHeader = false
+        val frags = mutableListOf<Pair<ByteArray, Long>>()
+
+        for (seg in segments) {
+            var i = 0
+            var segDur = 0L
+            val fragBuf = java.io.ByteArrayOutputStream(seg.size)
+            while (i + 8 <= seg.size) {
+                val sz = u32(seg, i).toInt()
+                if (sz < 8 || i + sz > seg.size) break
+                val t0 = seg[i + 4].toInt().toChar()
+                val t1 = seg[i + 5].toInt().toChar()
+                val t2 = seg[i + 6].toInt().toChar()
+                val t3 = seg[i + 7].toInt().toChar()
+                val isSidx = t0 == 's' && t1 == 'i' && t2 == 'd' && t3 == 'x'
+                val isStyp = t0 == 's' && t1 == 't' && t2 == 'y' && t3 == 'p'
+                if (isSidx && sz >= 44) {
+                    val ver = seg[i + 8].toInt() and 0xFF
+                    if (!gotHeader) {
+                        refId = u32(seg, i + 12)
+                        timescale = u32(seg, i + 16)
+                        earliestPts = if (ver == 0) u32(seg, i + 20)
+                        else if (sz >= 48) u32(seg, i + 24) else 0L
+                        gotHeader = true
+                    }
+                    val entryOff = if (ver == 0) i + 32 else i + 40
+                    val countOff = if (ver == 0) i + 30 else i + 38
+                    val count = u16(seg, countOff)
+                    for (r in 0 until count) {
+                        val eo = entryOff + r * 12
+                        if (eo + 12 <= i + sz) {
+                            segDur += u32(seg, eo + 4)
+                        }
+                    }
+                } else if (!isStyp) {
+                    fragBuf.write(seg, i, sz)
+                }
+                i += sz
+            }
+            val f = fragBuf.toByteArray()
+            if (f.isNotEmpty()) frags.add(f to segDur)
+        }
+
+        if (!gotHeader || frags.isEmpty() || frags.size > 65535) {
+            val flat = java.io.ByteArrayOutputStream(initBytes.size + segments.sumOf { it.size })
+            flat.write(initBytes)
+            segments.forEach { flat.write(it) }
+            return flat.toByteArray()
+        }
+
+        val sidxSize = (32 + frags.size * 12).toLong()
+        val out = java.io.ByteArrayOutputStream(
+            initBytes.size + sidxSize.toInt() + frags.sumOf { it.first.size }
+        )
+        out.write(initBytes)
+
+        // Unified version-0 sidx box covering all fragments
+        writeU32(out, sidxSize)
+        out.write(byteArrayOf('s'.code.toByte(), 'i'.code.toByte(), 'd'.code.toByte(), 'x'.code.toByte()))
+        writeU32(out, 0L) // version=0, flags=0
+        writeU32(out, refId)
+        writeU32(out, timescale)
+        writeU32(out, earliestPts)
+        writeU32(out, 0L) // first_offset=0
+        writeU16(out, 0)  // reserved
+        writeU16(out, frags.size)
+
+        for ((frag, dur) in frags) {
+            writeU32(out, frag.size.toLong() and 0x7FFFFFFFL)
+            writeU32(out, dur)
+            writeU32(out, 0x90000000L) // starts_with_SAP=1, SAP_type=1
+        }
+        for ((frag, _) in frags) {
+            out.write(frag)
+        }
+        return out.toByteArray()
+    }
+
     private fun resolveSoundCloudFallback(track: ApiTrack, resolvedArtists: List<String>): CachedTrackAudio? {
         val cid = getSoundCloudClientId() ?: return null
         val artist = track.artists.firstOrNull().orEmpty()
@@ -1029,32 +1137,45 @@ class YouTubeClient(
                         if (res.isSuccessful) res.body?.string() else null
                     }
                 }.getOrNull() ?: continue
-                val segUrls = mutableListOf<String>()
+                var initUrl: String? = null
+                val mediaUrls = mutableListOf<String>()
                 for (rawLine in m3u8.lines()) {
                     val l = rawLine.trim()
                     if (l.startsWith("#EXT-X-MAP:URI=\"")) {
-                        segUrls.add(l.removePrefix("#EXT-X-MAP:URI=\"").substringBefore("\""))
+                        initUrl = l.removePrefix("#EXT-X-MAP:URI=\"").substringBefore("\"")
                     } else if (l.isNotEmpty() && !l.startsWith("#")) {
-                        segUrls.add(l)
+                        mediaUrls.add(l)
                     }
                 }
-                if (segUrls.isEmpty() || segUrls.size > 200) continue
-                val out = java.io.ByteArrayOutputStream(segUrls.size * 140_000)
+                if (mediaUrls.isEmpty() || mediaUrls.size > 200) continue
+
+                fun fetchSeg(u: String): ByteArray? = runCatching {
+                    http.newCall(Request.Builder().url(u).header("User-Agent", WEB_UA).get().build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.bytes() else null
+                    }
+                }.getOrNull()
+
+                val initBytes = if (initUrl != null) fetchSeg(initUrl) ?: continue else ByteArray(0)
+                val segChunks = mutableListOf<ByteArray>()
                 var ok = true
-                for (seg in segUrls) {
-                    val chunk = runCatching {
-                        http.newCall(Request.Builder().url(seg).header("User-Agent", WEB_UA).get().build()).execute().use { r ->
-                            if (r.isSuccessful) r.body?.bytes() else null
-                        }
-                    }.getOrNull()
+                for (seg in mediaUrls) {
+                    val chunk = fetchSeg(seg)
                     if (chunk == null) {
                         ok = false
                         break
                     }
-                    out.write(chunk)
+                    segChunks.add(chunk)
                 }
-                val bytes = out.toByteArray()
-                if (ok && bytes.size > 100_000) {
+                if (!ok) continue
+
+                val bytes = if (initBytes.isNotEmpty()) {
+                    assembleFmp4WithUnifiedSidx(initBytes, segChunks)
+                } else {
+                    val flat = java.io.ByteArrayOutputStream(segChunks.sumOf { it.size })
+                    segChunks.forEach { flat.write(it) }
+                    flat.toByteArray()
+                }
+                if (bytes.size > 100_000) {
                     val file = writeAudioCache("sc_$trackScId", bytes)
                     return CachedTrackAudio("", file, pick.durMs, false, resolvedArtists)
                 }

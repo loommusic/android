@@ -831,7 +831,6 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                 val st = _state.value
                 if (st.remoteTargetDeviceId == ev.fromDeviceId) {
                     val remTrack = ev.state.track
-                    val trackChanged = remTrack != null && st.currentTrack?.id != remTrack.id
                     _state.update { cur ->
                         cur.copy(
                             remotePlayback = ev.state,
@@ -844,7 +843,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                             repeat = ev.state.repeat,
                         )
                     }
-                    if (trackChanged && remTrack != null) {
+                    if (remTrack != null && st.currentTrack?.id != remTrack.id) {
                         fetchLyricsFor(remTrack)
                     }
                 } else {
