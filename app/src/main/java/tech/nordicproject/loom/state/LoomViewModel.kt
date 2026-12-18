@@ -1162,9 +1162,33 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(activeGenre = null, genreTracks = emptyList()) }
     }
 
+    private suspend fun enrichArtistTopSongs(token: String?, detail: YtmArtistDetail): YtmArtistDetail {
+        if (token.isNullOrBlank() || detail.name.isBlank()) return detail
+        val catTracks = api.searchTracks(token, detail.name).getOrNull().orEmpty()
+        if (catTracks.isEmpty()) return detail
+        val artistLow = detail.name.lowercase()
+        fun norm(s: String): String =
+            s.lowercase().substringBefore("(").substringBefore("[").replace(Regex("[^\\p{L}\\p{N}]"), "")
+        val seen = detail.topSongs.map { norm(it.title) }.toMutableSet()
+        val extra = mutableListOf<ApiTrack>()
+        for (ct in catTracks) {
+            val matchesArtist = ct.artists.any { a ->
+                val al = a.lowercase()
+                al == artistLow || al.contains(artistLow) || artistLow.contains(al)
+            }
+            if (!matchesArtist) continue
+            val nt = norm(ct.title)
+            if (nt.isNotEmpty() && seen.add(nt)) {
+                extra.add(ct)
+            }
+        }
+        return if (extra.isEmpty()) detail else detail.copy(topSongs = detail.topSongs + extra)
+    }
+
     fun openArtistByName(name: String) {
         val clean = name.trim()
         if (clean.isEmpty() || clean.equals("Unknown artist", true)) return
+        val tok = _state.value.token
         _state.update {
             it.copy(
                 artistLoading = true,
@@ -1177,7 +1201,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             yt.fetchArtistByName(clean).fold(
-                onSuccess = { detail ->
+                onSuccess = { rawDetail ->
+                    val detail = enrichArtistTopSongs(tok, rawDetail)
                     detail.topSongs.forEach { tr ->
                         if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
                     }
@@ -1192,10 +1217,12 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun fetchArtistDetail(browseId: String) {
         if (browseId.startsWith("name:")) return
+        val tok = _state.value.token
         _state.update { it.copy(artistLoading = true, artistError = null, activeArtist = null) }
         viewModelScope.launch {
             yt.fetchArtistDetail(browseId).fold(
-                onSuccess = { detail ->
+                onSuccess = { rawDetail ->
+                    val detail = enrichArtistTopSongs(tok, rawDetail)
                     detail.topSongs.forEach { tr ->
                         if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
                     }
@@ -1329,6 +1356,22 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
         playJob?.cancel()
         playJob = viewModelScope.launch {
+            // Tier 0: Check if the Loom backend has a manually uploaded MP3/M4A override for this track
+            val overrideFile = api.downloadAudioOverrideToFile(getApplication(), token, track)
+            if (overrideFile != null && playRequestId == reqId) {
+                _state.update { it.copy(audioLoading = false) }
+                val resumePos = pendingSeekAfterLoadMs?.also { pendingSeekAfterLoadMs = null } ?: 0L
+                audio.playFile(overrideFile, track, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
+                if (resumePos > 1200L) {
+                    _state.update { it.copy(positionMs = resumePos) }
+                }
+                broadcastConnectState()
+                if (!track.id.startsWith("yt:")) {
+                    launch { api.recordHistory(token, track, 15_000L) }
+                }
+                return@launch
+            }
+
             val ytRes = yt.resolveTrackAudioToFile(track, cachedVid)
             if (playRequestId != reqId) return@launch
 
@@ -1517,6 +1560,17 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             sendConnectCommand(remoteTarget, "repeat", buildJsonObject { put("enabled", next) })
         } else {
             broadcastConnectState()
+        }
+    }
+
+    fun reportWrongAudio(track: ApiTrack) {
+        val token = _state.value.token ?: return
+        showToast("Reporting \"${track.title}\"...")
+        viewModelScope.launch {
+            api.reportWrongAudio(token, track).fold(
+                onSuccess = { showToast("Reported wrong audio — thank you!") },
+                onFailure = { e -> showToast(e.message ?: "Failed to report track.", isError = true) },
+            )
         }
     }
 

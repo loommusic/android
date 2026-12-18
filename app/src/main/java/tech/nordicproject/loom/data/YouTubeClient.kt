@@ -1071,6 +1071,7 @@ class YouTubeClient(
                 joined.contains("nightcore") || joined.contains("pitched") ||
                 joined.contains("8d") || joined.contains("mashup") ||
                 joined.contains("instrumental") || joined.contains("karaoke") ||
+                (joined.contains(" x ") && !tLow.contains(" x ")) ||
                 (joined.contains("cover") && !tLow.contains("cover")) ||
                 (joined.contains("live") && !tLow.contains("live"))
             ) score -= 250
@@ -1080,6 +1081,7 @@ class YouTubeClient(
                 score += when {
                     diff <= 5 -> 80
                     diff <= 12 -> 40
+                    diff > 20 -> -180
                     else -> -diff.coerceAtMost(100)
                 }
             }

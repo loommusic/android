@@ -385,6 +385,7 @@ fun LoomRoot(
                         onToggleLike = { viewModel.toggleLike(target) },
                         onAddToPlaylist = { viewModel.setPlaylistPickerTarget(target) },
                         onGoToArtist = { target.artists.firstOrNull()?.let(viewModel::openArtistByName) },
+                        onReportWrongAudio = { viewModel.reportWrongAudio(target) },
                         onRemoveFromPlaylist = removableItemId?.let { id ->
                             { viewModel.removeItemFromActivePlaylist(id) }
                         },

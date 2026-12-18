@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
@@ -161,6 +162,7 @@ fun TrackActionSheet(
     onToggleLike: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onGoToArtist: () -> Unit,
+    onReportWrongAudio: () -> Unit = {},
     onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
@@ -226,6 +228,13 @@ fun TrackActionSheet(
                 SheetActionItem(Icons.Rounded.Person, "Go to Artist (${track.artists.first()})") {
                     onGoToArtist(); onDismiss()
                 }
+            }
+            SheetActionItem(
+                icon = Icons.Rounded.Flag,
+                label = "Report Wrong Audio",
+                tint = LoomColors.Danger,
+            ) {
+                onReportWrongAudio(); onDismiss()
             }
             if (removablePlaylistItemId != null && onRemoveFromPlaylist != null) {
                 SheetActionItem(

@@ -433,4 +433,54 @@ class LoomApiClient(
             json.decodeFromString<ResolveStreamResponse>(text).stream
         }
     }
+
+    suspend fun reportWrongAudio(
+        token: String,
+        track: ApiTrack,
+    ): Result<Unit> {
+        val encodedId = URLEncoder.encode(track.id, "UTF-8")
+        val body = buildJsonObject {
+            put("title", track.title)
+            put("artists", kotlinx.serialization.json.JsonArray(track.artists.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            if (track.album != null) put("album", track.album)
+            put("durationMs", track.durationMs)
+            if (track.coverUrl != null) put("coverUrl", track.coverUrl)
+            put("reason", "Wrong audio playing")
+        }.toString()
+        val req = reqBuilder("/tracks/$encodedId/report", token)
+            .post(body.toRequestBody(jsonMedia))
+            .build()
+        return exec(req, "Failed to report track.").map { }
+    }
+
+    suspend fun downloadAudioOverrideToFile(
+        context: android.content.Context,
+        token: String,
+        track: ApiTrack,
+    ): java.io.File? = withContext(Dispatchers.IO) {
+        runCatching {
+            val tid = URLEncoder.encode(track.id, "UTF-8")
+            val title = URLEncoder.encode(track.title, "UTF-8")
+            val artist = URLEncoder.encode(track.artists.firstOrNull().orEmpty(), "UTF-8")
+            val req = reqBuilder("/tracks/override?trackId=$tid&title=$title&artist=$artist", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val bytes = res.body?.bytes() ?: return@use null
+                if (bytes.size < 4096) return@use null
+                val mime = res.header("Content-Type").orEmpty().lowercase()
+                val ext = when {
+                    mime.contains("mp4") || mime.contains("m4a") -> "m4a"
+                    mime.contains("ogg") -> "ogg"
+                    mime.contains("flac") -> "flac"
+                    else -> "mp3"
+                }
+                val dir = java.io.File(context.cacheDir, "loom_audio").apply { mkdirs() }
+                val file = java.io.File(dir, "ovr_${track.id.hashCode()}.$ext")
+                java.io.FileOutputStream(file).use { it.write(bytes) }
+                file
+            }
+        }.getOrNull()
+    }
 }
