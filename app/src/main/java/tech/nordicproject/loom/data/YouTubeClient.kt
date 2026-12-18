@@ -391,17 +391,21 @@ class YouTubeClient(
                         val tLow = foldDiacritics(targetTitle)
                         // 145 base = 100 + 45 official YTM studio bonus
                         var score = 145L + scoreTitleAndArtist(candTitle, allText, targetTitle, targetArtist)
-                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 60
+                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 140
                         if ((joined.contains("live") || joined.contains("concert") || joined.contains("session")) &&
                             !tLow.contains("live") && !tLow.contains("concert")
-                        ) score -= 75
+                        ) score -= 140
                         if ((joined.contains("acoustic") && !tLow.contains("acoustic")) ||
                             (joined.contains("cover") && !tLow.contains("cover")) ||
-                            joined.contains("karaoke") || joined.contains("instrumental") ||
+                            (joined.contains("instrumental") && !tLow.contains("instrumental")) ||
+                            joined.contains("karaoke") ||
                             joined.contains("slowed") || joined.contains("sped up") ||
-                            joined.contains("reverb") || joined.contains("nightcore") ||
-                            joined.contains("8d audio")
-                        ) score -= 75
+                            joined.contains("speed up") || joined.contains("reverb") ||
+                            joined.contains("nightcore") || joined.contains("pitched") ||
+                            joined.contains("8d audio") || joined.contains(" 8d") ||
+                            joined.contains("(8d") || joined.contains("mashup") ||
+                            joined.contains("type beat")
+                        ) score -= 250
                         if (targetDurationMs > 0 && durMs > 0) {
                             val diff = abs(targetDurationMs - durMs) / 1000L
                             score += when {
@@ -464,14 +468,19 @@ class YouTubeClient(
                                 joined.contains("festival") || joined.contains("zenith") ||
                                 joined.contains("accorhotels") || joined.contains("bercy")) &&
                             !tLow.contains("live") && !tLow.contains("concert")
-                        ) score -= 90
-                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 65
+                        ) score -= 160
+                        if (joined.contains("remix") && !tLow.contains("remix")) score -= 160
                         if (joined.contains("slowed") || joined.contains("sped up") ||
-                            joined.contains("reverb") || joined.contains("nightcore") ||
+                            joined.contains("speed up") || joined.contains("reverb") ||
+                            joined.contains("nightcore") || joined.contains("pitched") ||
+                            joined.contains("8d audio") || joined.contains(" 8d") ||
+                            joined.contains("(8d") || joined.contains("mashup") ||
+                            joined.contains("type beat") ||
                             (joined.contains("cover") && !tLow.contains("cover")) ||
-                            joined.contains("karaoke") || joined.contains("instrumental") ||
+                            joined.contains("karaoke") ||
+                            (joined.contains("instrumental") && !tLow.contains("instrumental")) ||
                             (joined.contains("acoustic") && !tLow.contains("acoustic"))
-                        ) score -= 75
+                        ) score -= 250
                         if (targetDurationMs > 0 && durMs > 0) {
                             val diff = abs(targetDurationMs - durMs) / 1000L
                             score += when {
@@ -491,15 +500,16 @@ class YouTubeClient(
         }
     }
 
-    private suspend fun findYouTubeVideoCandidatesWithMeta(
+    private suspend fun findYouTubeVideoCandidatesTiered(
         track: ApiTrack,
-    ): Pair<List<String>, List<String>> = withContext(Dispatchers.IO) {
+    ): Triple<List<String>, List<String>, List<String>> = withContext(Dispatchers.IO) {
         val artist = track.artists.firstOrNull().orEmpty()
         val query = "${track.title} $artist".trim()
-        val pooled = mutableListOf<CandidateVideo>()
+        val ytmVids = mutableListOf<String>()
+        val webVids = mutableListOf<String>()
         var resolvedArtists = emptyList<String>()
 
-        // 1. YouTube Music WEB_REMIX search (official Songs)
+        // 1. YouTube Music WEB_REMIX search (official Songs ONLY)
         runCatching {
             val payload = buildJsonObject {
                 put("context", ytmClientContext())
@@ -523,12 +533,14 @@ class YouTubeClient(
                             resolvedArtists = best.artists
                         }
                     }
-                    pooled.addAll(cands.take(4))
+                    cands.filter { it.score >= 180L }.take(3).forEach { c ->
+                        if (c.videoId !in ytmVids) ytmVids.add(c.videoId)
+                    }
                 }
             }
         }
 
-        // 2. Standard YouTube WEB search (rescues LOGIN_REQUIRED Topic uploads & tracks missing from YTM Songs!)
+        // 2. Standard YouTube WEB candidates (kept strictly separate as Tier 3 fallback after SoundCloud)
         runCatching {
             val payload = buildJsonObject {
                 put("context", buildJsonObject {
@@ -552,26 +564,20 @@ class YouTubeClient(
                     val cands = mutableListOf<CandidateVideo>()
                     collectWebCandidates(root, track.title, artist, track.durationMs, cands)
                     cands.sortByDescending { it.score }
-                    pooled.addAll(cands.take(5))
+                    cands.take(4).forEach { c ->
+                        if (c.videoId !in ytmVids && c.videoId !in webVids) webVids.add(c.videoId)
+                    }
                 }
             }
         }
 
-        // Rank YTM + Web candidates together by unified score so mismatched YTM tracks never beat exact Web matches
-        pooled.sortByDescending { it.score }
-        val results = mutableListOf<String>()
-        for (c in pooled) {
-            if (c.videoId !in results) {
-                results.add(c.videoId)
-                if (results.size >= 5) break
-            }
-        }
-
-        results to resolvedArtists
+        Triple(ytmVids, webVids, resolvedArtists)
     }
 
-    suspend fun findYouTubeVideoCandidates(track: ApiTrack): List<String> =
-        findYouTubeVideoCandidatesWithMeta(track).first
+    suspend fun findYouTubeVideoCandidates(track: ApiTrack): List<String> {
+        val (ytm, web, _) = findYouTubeVideoCandidatesTiered(track)
+        return (ytm + web).distinct()
+    }
 
     // ─── Audio Stream Resolution & Reliable 1 MiB Chunked Caching ───────────
 
@@ -891,6 +897,172 @@ class YouTubeClient(
         return file
     }
 
+    @Volatile
+    private var cachedScClientId: String? = null
+
+    private fun getSoundCloudClientId(): String? {
+        cachedScClientId?.let { return it }
+        return runCatching {
+            val html = http.newCall(
+                Request.Builder().url("https://soundcloud.com").header("User-Agent", WEB_UA).get().build()
+            ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+            val scripts = Regex("""https://a-v2\.sndcdn\.com/assets/[^"]+\.js""")
+                .findAll(html).map { it.value }.toList()
+            for (scriptUrl in scripts.takeLast(5).reversed()) {
+                val js = http.newCall(
+                    Request.Builder().url(scriptUrl).header("User-Agent", WEB_UA).get().build()
+                ).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+                val cid = Regex("""client_id\s*:\s*"([a-zA-Z0-9]{20,40})"""").find(js)?.groupValues?.getOrNull(1)
+                if (!cid.isNullOrBlank()) {
+                    cachedScClientId = cid
+                    return@runCatching cid
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun resolveSoundCloudFallback(track: ApiTrack, resolvedArtists: List<String>): CachedTrackAudio? {
+        val cid = getSoundCloudClientId() ?: return null
+        val artist = track.artists.firstOrNull().orEmpty()
+        val query = "${track.title} $artist".trim()
+        val encodedQ = java.net.URLEncoder.encode(query, "UTF-8")
+        val searchUrl = "https://api-v2.soundcloud.com/search/tracks?q=$encodedQ&client_id=$cid&limit=8"
+
+        val root = runCatching {
+            http.newCall(Request.Builder().url(searchUrl).header("User-Agent", WEB_UA).get().build()).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                json.parseToJsonElement(res.body?.string().orEmpty()).asObj()
+            }
+        }.getOrNull() ?: return null
+
+        val collection = root["collection"].asArr() ?: return null
+        val tLow = foldDiacritics(track.title)
+
+        data class ScPick(val score: Long, val durMs: Long, val auth: String, val item: JsonObject)
+        var best: ScPick? = null
+
+        for (el in collection) {
+            val item = el.asObj() ?: continue
+            val policy = item["policy"].asStr().orEmpty()
+            if (policy.equals("SNIP", ignoreCase = true)) continue
+            val durMs = (item["duration"] as? JsonPrimitive)?.longOrNull ?: 0L
+            val fullDurMs = (item["full_duration"] as? JsonPrimitive)?.longOrNull ?: durMs
+            if (durMs < 45_000L || fullDurMs > durMs + 15_000L) continue
+
+            val title = item["title"].asStr().orEmpty()
+            val user = item["user"].asObj()?.get("username").asStr().orEmpty()
+            val allText = "$title $user"
+            val joined = foldDiacritics(allText)
+
+            var score = 80L + scoreTitleAndArtist(title, allText, track.title, artist)
+            if (foldDiacritics(user).trim() == foldDiacritics(artist).trim()) score += 45
+            if (joined.contains("remix") && !tLow.contains("remix")) score -= 250
+            if (joined.contains("slowed") || joined.contains("sped up") ||
+                joined.contains("speed up") || joined.contains("reverb") ||
+                joined.contains("nightcore") || joined.contains("pitched") ||
+                joined.contains("8d") || joined.contains("mashup") ||
+                joined.contains("instrumental") || joined.contains("karaoke") ||
+                (joined.contains("cover") && !tLow.contains("cover")) ||
+                (joined.contains("live") && !tLow.contains("live"))
+            ) score -= 250
+
+            if (track.durationMs > 0 && durMs > 0) {
+                val diff = abs(track.durationMs - durMs) / 1000L
+                score += when {
+                    diff <= 5 -> 80
+                    diff <= 12 -> 40
+                    else -> -diff.coerceAtMost(100)
+                }
+            }
+            if (score >= 210L && (best == null || score > best!!.score)) {
+                val auth = item["track_authorization"].asStr().orEmpty()
+                best = ScPick(score, durMs, auth, item)
+            }
+        }
+
+        val pick = best ?: return null
+        val transcodings = pick.item["media"].asObj()?.get("transcodings").asArr() ?: return null
+        val encodedAuth = java.net.URLEncoder.encode(pick.auth, "UTF-8")
+
+        val ordered = transcodings.mapNotNull { it.asObj() }
+            .filter { (it["snipped"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() != true }
+            .sortedBy { t ->
+                val fmt = t["format"].asObj()
+                val mime = fmt?.get("mime_type").asStr().orEmpty()
+                val proto = fmt?.get("protocol").asStr().orEmpty()
+                val preset = t["preset"].asStr().orEmpty()
+                when {
+                    proto == "progressive" -> 0
+                    mime.contains("mp4a.40.2") && preset.contains("160") -> 1
+                    mime.contains("mp4a.40.2") -> 2
+                    else -> 3
+                }
+            }
+
+        val trackScId = (pick.item["id"] as? JsonPrimitive)?.contentOrNull ?: track.id.hashCode().toString()
+        for (t in ordered) {
+            val baseUrl = t["url"].asStr() ?: continue
+            val proto = t["format"].asObj()?.get("protocol").asStr().orEmpty()
+            val sep = if (baseUrl.contains("?")) "&" else "?"
+            val reqUrl = "$baseUrl${sep}client_id=$cid&track_authorization=$encodedAuth"
+            val streamUrl = runCatching {
+                http.newCall(Request.Builder().url(reqUrl).header("User-Agent", WEB_UA).get().build()).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    json.parseToJsonElement(res.body?.string().orEmpty()).asObj()?.get("url").asStr()
+                }
+            }.getOrNull() ?: continue
+
+            if (proto == "progressive") {
+                val bytes = runCatching {
+                    http.newCall(Request.Builder().url(streamUrl).header("User-Agent", WEB_UA).get().build()).execute().use { res ->
+                        if (res.isSuccessful) res.body?.bytes() else null
+                    }
+                }.getOrNull()
+                if (bytes != null && bytes.size > 100_000) {
+                    val file = writeAudioCache("sc_$trackScId", bytes)
+                    return CachedTrackAudio("", file, pick.durMs, false, resolvedArtists)
+                }
+            } else if (proto == "hls") {
+                val m3u8 = runCatching {
+                    http.newCall(Request.Builder().url(streamUrl).header("User-Agent", WEB_UA).get().build()).execute().use { res ->
+                        if (res.isSuccessful) res.body?.string() else null
+                    }
+                }.getOrNull() ?: continue
+                val segUrls = mutableListOf<String>()
+                for (rawLine in m3u8.lines()) {
+                    val l = rawLine.trim()
+                    if (l.startsWith("#EXT-X-MAP:URI=\"")) {
+                        segUrls.add(l.removePrefix("#EXT-X-MAP:URI=\"").substringBefore("\""))
+                    } else if (l.isNotEmpty() && !l.startsWith("#")) {
+                        segUrls.add(l)
+                    }
+                }
+                if (segUrls.isEmpty() || segUrls.size > 200) continue
+                val out = java.io.ByteArrayOutputStream(segUrls.size * 140_000)
+                var ok = true
+                for (seg in segUrls) {
+                    val chunk = runCatching {
+                        http.newCall(Request.Builder().url(seg).header("User-Agent", WEB_UA).get().build()).execute().use { r ->
+                            if (r.isSuccessful) r.body?.bytes() else null
+                        }
+                    }.getOrNull()
+                    if (chunk == null) {
+                        ok = false
+                        break
+                    }
+                    out.write(chunk)
+                }
+                val bytes = out.toByteArray()
+                if (ok && bytes.size > 100_000) {
+                    val file = writeAudioCache("sc_$trackScId", bytes)
+                    return CachedTrackAudio("", file, pick.durMs, false, resolvedArtists)
+                }
+            }
+        }
+        return null
+    }
+
     suspend fun resolveTrackAudioToFile(
         track: ApiTrack,
         cachedVid: String?,
@@ -935,8 +1107,22 @@ class YouTubeClient(
             tryVid(cachedVid)?.let { return@withContext Result.success(it) }
         }
 
-        val (candidates, ytmArtists) = findYouTubeVideoCandidatesWithMeta(track)
-        for (vid in candidates) {
+        val (ytmVids, webVids, ytmArtists) = findYouTubeVideoCandidatesTiered(track)
+
+        // Tier 1: Official YouTube Music studio songs ONLY
+        for (vid in ytmVids) {
+            tryVid(vid)?.let {
+                return@withContext Result.success(it.copy(resolvedArtists = ytmArtists))
+            }
+        }
+
+        // Tier 2: SoundCloud official / clean 160 kbps AAC-LC studio track
+        resolveSoundCloudFallback(track, ytmArtists)?.let {
+            return@withContext Result.success(it)
+        }
+
+        // Tier 3: YouTube Web ONLY if neither YouTube Music nor SoundCloud succeeded
+        for (vid in webVids) {
             tryVid(vid)?.let {
                 return@withContext Result.success(it.copy(resolvedArtists = ytmArtists))
             }
