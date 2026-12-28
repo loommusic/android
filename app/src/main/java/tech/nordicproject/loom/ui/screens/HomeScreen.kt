@@ -1,9 +1,24 @@
 package tech.nordicproject.loom.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,19 +37,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,15 +65,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tech.nordicproject.loom.R
 import tech.nordicproject.loom.data.ApiTrack
+import tech.nordicproject.loom.data.homeSubtitle
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LoomUiState
 import tech.nordicproject.loom.ui.components.DAILY_MIX_ART
-import tech.nordicproject.loom.ui.components.DailyMixes
-import tech.nordicproject.loom.ui.components.LoomPrimaryButton
 import tech.nordicproject.loom.ui.components.LoomCoverImage
 import tech.nordicproject.loom.ui.components.LoomIconButton
 import tech.nordicproject.loom.ui.components.LoomLikedArt
 import tech.nordicproject.loom.ui.components.LoomPlaylistArt
+import tech.nordicproject.loom.ui.components.LoomPrimaryButton
 import tech.nordicproject.loom.ui.components.LoomTrackRow
 import tech.nordicproject.loom.ui.components.LoomUserAvatar
 import tech.nordicproject.loom.ui.components.PageTitle
@@ -65,7 +88,9 @@ import tech.nordicproject.loom.ui.theme.LoomUiFont
 fun HomeScreen(
     state: LoomUiState,
     onPlayTrack: (ApiTrack, List<ApiTrack>) -> Unit,
-    onPlayShuffled: (List<ApiTrack>) -> Unit,
+    onPlayMix: () -> Unit,
+    onShuffleMix: () -> Unit,
+    onNewPicks: () -> Unit,
     onOpenPage: (AppPage) -> Unit,
     onArtistClick: (String) -> Unit,
     onTrackMore: (ApiTrack) -> Unit,
@@ -73,13 +98,9 @@ fun HomeScreen(
 ) {
     val displayName = state.user?.displayName?.takeIf { it.isNotBlank() }
         ?: state.user?.username ?: "Listener"
-    val allMixTracks = (state.recommendations + state.recentTracks + state.likedTracks).distinctBy { it.id }
-    val topArtist = state.recentTracks.firstOrNull()?.artists?.firstOrNull()
-        ?: state.recommendations.firstOrNull()?.artists?.firstOrNull()
-        ?: "your favorite artists"
-    val mixes = remember(state.recommendations, state.recentTracks.isEmpty(), state.likedTracks.isEmpty()) {
-        DailyMixes.of(state.recommendations, state.recentTracks, state.likedTracks)
-    }
+    val canPlayMix = state.mixes.isNotEmpty() || state.quickPicks.isNotEmpty() || state.recentTracks.isNotEmpty()
+    val pickedIds = state.quickPicks.map { it.track.id }.toSet()
+    val moreForYou = state.recommendations.filterNot { it.id in pickedIds }.take(12)
 
     LazyColumn(
         modifier = Modifier
@@ -136,7 +157,7 @@ fun HomeScreen(
                         val firstName = displayName.substringBefore(' ')
                         PageTitle("Your mix,\n", firstName, size = if (firstName.length > 9) 44.sp else 58.sp)
                         Text(
-                            text = "Tuned around $topArtist and your recent sessions.",
+                            text = homeSubtitle(state.mixes, state.recentTracks.firstOrNull()),
                             fontFamily = LoomUiFont,
                             fontSize = 14.5.sp,
                             lineHeight = 20.sp,
@@ -148,8 +169,8 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             LoomPrimaryButton(
-                                enabled = allMixTracks.isNotEmpty(),
-                                onClick = { onPlayTrack(allMixTracks.first(), allMixTracks) },
+                                enabled = canPlayMix,
+                                onClick = onPlayMix,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
                                 modifier = Modifier.height(44.dp),
                             ) {
@@ -162,8 +183,8 @@ fun HomeScreen(
                             LoomIconButton(
                                 icon = Icons.Rounded.Shuffle,
                                 description = "Shuffle mix",
-                                enabled = allMixTracks.isNotEmpty(),
-                                onClick = { onPlayShuffled(allMixTracks) },
+                                enabled = canPlayMix,
+                                onClick = onShuffleMix,
                             )
                         }
                     }
@@ -171,26 +192,37 @@ fun HomeScreen(
             }
         }
 
-        if (mixes.isNotEmpty()) {
-            item {
-                Column(Modifier.padding(top = 30.dp)) {
+        val waiting = state.mixesLoading && state.mixes.isEmpty()
+        if (waiting || state.mixes.isNotEmpty()) {
+            item(key = "mixes") {
+                Column(Modifier.padding(top = 30.dp).animateItem()) {
                     SectionHeading("Daily", "mixes", modifier = Modifier.padding(horizontal = 18.dp))
                     Spacer(Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(mixes, key = { it.number }) { mix ->
-                            ShelfCard(
-                                title = "Mix ${mix.number}",
-                                subtitle = mix.artists,
-                                width = 158.dp,
-                                onClick = { onPlayTrack(mix.tracks.first(), mix.tracks) },
+                    AnimatedContent(
+                        targetState = waiting,
+                        transitionSpec = { fadeIn(tween(420)) togetherWith fadeOut(tween(200)) },
+                        label = "mixes",
+                    ) { loading ->
+                        if (loading) {
+                            MixPlaceholders()
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 18.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                WovenArt(
-                                    res = DAILY_MIX_ART[mix.number - 1],
-                                    modifier = Modifier.size(158.dp).clip(RoundedCornerShape(10.dp)),
-                                )
+                                items(state.mixes, key = { it.number }) { mix ->
+                                    ShelfCard(
+                                        title = mix.name,
+                                        subtitle = mix.blurb,
+                                        width = 158.dp,
+                                        onClick = { onOpenPage(AppPage.Mix(mix.number)) },
+                                    ) {
+                                        WovenArt(
+                                            res = DAILY_MIX_ART[(mix.number - 1).mod(DAILY_MIX_ART.size)],
+                                            modifier = Modifier.size(158.dp).clip(RoundedCornerShape(10.dp)),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -283,21 +315,51 @@ fun HomeScreen(
             }
         }
 
-        // Quick Picks
-        if (state.recommendations.isNotEmpty()) {
-            item {
-                Column(modifier = Modifier.padding(horizontal = 18.dp).padding(top = 30.dp)) {
-                    SectionHeading("Quick", "picks")
-                    Spacer(Modifier.height(10.dp))
-                    state.recommendations.take(5).forEach { track ->
-                        LoomTrackRow(
-                            track = track,
-                            isCurrent = state.currentTrack?.id == track.id,
-                            isLiked = track.id in state.likedIds,
-                            onPlay = { onPlayTrack(track, state.recommendations) },
-                            onArtistClick = onArtistClick,
-                            onMoreClick = { onTrackMore(track) },
-                        )
+        // Quick Picks: columns of four, one swipe apart
+        if (state.quickPicks.isNotEmpty()) {
+            item(key = "picks") {
+                Column(Modifier.padding(top = 30.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionHeading("Quick", "picks")
+                        RefreshPicksButton(onNewPicks)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    AnimatedContent(
+                        targetState = state.quickPicks,
+                        transitionSpec = {
+                            (fadeIn(tween(320, delayMillis = 60)) + slideInVertically(tween(320, delayMillis = 60)) { it / 14 })
+                                .togetherWith(fadeOut(tween(120)))
+                        },
+                        label = "picks",
+                    ) { picks ->
+                        val tracks = picks.map { it.track }
+                        val columns = rememberLazyListState()
+                        LazyRow(
+                            state = columns,
+                            flingBehavior = rememberSnapFlingBehavior(columns, SnapPosition.Start),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(picks.chunked(4)) { column ->
+                                Column(Modifier.fillParentMaxWidth(0.9f).widthIn(max = 380.dp)) {
+                                    column.forEach { (track, why) ->
+                                        LoomTrackRow(
+                                            track = track,
+                                            isCurrent = state.currentTrack?.id == track.id,
+                                            isLiked = track.id in state.likedIds,
+                                            onPlay = { onPlayTrack(track, tracks) },
+                                            onArtistClick = onArtistClick,
+                                            onMoreClick = { onTrackMore(track) },
+                                            why = why,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -348,7 +410,7 @@ fun HomeScreen(
         }
 
         // Picked For You Discovery Shelf
-        if (state.recommendations.size > 5) {
+        if (moreForYou.isNotEmpty()) {
             item {
                 Column(Modifier.padding(top = 30.dp)) {
                     SectionHeading("More for", "you", modifier = Modifier.padding(horizontal = 18.dp))
@@ -357,7 +419,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        items(state.recommendations.drop(5).take(12), key = { it.id }) { track ->
+                        items(moreForYou, key = { it.id }) { track ->
                             Column(
                                 modifier = Modifier
                                     .width(132.dp)
@@ -386,6 +448,53 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** One more half turn per tap. */
+@Composable
+private fun RefreshPicksButton(onClick: () -> Unit) {
+    var turns by remember { mutableIntStateOf(0) }
+    val angle by animateFloatAsState(turns * 180f, spring(dampingRatio = 0.7f, stiffness = 180f), label = "refresh")
+    IconButton(
+        onClick = {
+            turns++
+            onClick()
+        },
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = "Other quick picks",
+            tint = LoomColors.TextSecondary,
+            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = angle },
+        )
+    }
+}
+
+/** Breathing cards while today's mixes are being built. */
+@Composable
+private fun MixPlaceholders() {
+    val breath by rememberInfiniteTransition(label = "mixes").animateFloat(
+        initialValue = 1f,
+        targetValue = 0.45f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "breath",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState(), enabled = false)
+            .padding(horizontal = 18.dp)
+            .graphicsLayer { alpha = breath },
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        repeat(3) {
+            Column(Modifier.width(158.dp)) {
+                Box(Modifier.size(158.dp).background(LoomColors.BgSubtle, RoundedCornerShape(10.dp)))
+                Box(Modifier.padding(top = 12.dp).size(112.dp, 11.dp).background(LoomColors.BgSubtle, CircleShape))
+                Box(Modifier.padding(top = 8.dp).size(76.dp, 11.dp).background(LoomColors.BgSubtle, CircleShape))
             }
         }
     }

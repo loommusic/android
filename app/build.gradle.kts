@@ -111,6 +111,8 @@ dependencies {
     // Chrome Custom Tabs for Google / Discord OAuth & YouTube Device Flow
     implementation("androidx.browser:browser:1.8.0")
 
+    testImplementation("junit:junit:4.13.2")
+
     // Tooling
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

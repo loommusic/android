@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
 class SessionStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -59,6 +60,35 @@ class SessionStore(context: Context) {
         prefs.edit().putString(KEY_DEVICE_ID, created).apply()
         return created
     }
+
+    // ─── Mixes and listening log, one file per listener ─────────────────────
+
+    private val tasteDir = File(context.filesDir, "taste")
+
+    private fun file(kind: String, userId: String) =
+        File(tasteDir, "$kind-${userId.filter { it.isLetterOrDigit() || it == '-' }}.json")
+
+    private inline fun <reified T> read(kind: String, userId: String): T? =
+        runCatching { json.decodeFromString<T>(file(kind, userId).readText()) }.getOrNull()
+
+    /** Written aside then renamed: a process killed mid-write never leaves a broken file. */
+    @Synchronized
+    private fun write(kind: String, userId: String, text: String) {
+        runCatching {
+            tasteDir.mkdirs()
+            val tmp = File(tasteDir, "$kind.tmp")
+            tmp.writeText(text)
+            tmp.renameTo(file(kind, userId))
+        }
+    }
+
+    fun loadTasteLog(userId: String): TasteLog = read("log", userId) ?: TasteLog()
+
+    fun saveTasteLog(userId: String, log: TasteLog) = write("log", userId, json.encodeToString(log))
+
+    fun loadDailyMusic(userId: String): DailyMusic = read("mixes", userId) ?: DailyMusic()
+
+    fun saveDailyMusic(userId: String, daily: DailyMusic) = write("mixes", userId, json.encodeToString(daily))
 
     companion object {
         private const val KEY_TOKEN = "session_token"

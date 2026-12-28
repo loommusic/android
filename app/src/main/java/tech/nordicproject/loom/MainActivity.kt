@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.resumePendingUpdateInstall()
+        viewModel.refreshMixes()
     }
 
     override fun onNewIntent(intent: Intent) {

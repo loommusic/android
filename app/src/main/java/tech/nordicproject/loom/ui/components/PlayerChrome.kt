@@ -260,7 +260,7 @@ fun LoomBottomNavBar(
         ) {
             items.forEach { (page, label, icons) ->
                 val active = when (page) {
-                    AppPage.Home -> currentPage is AppPage.Home
+                    AppPage.Home -> currentPage is AppPage.Home || currentPage is AppPage.Mix
                     AppPage.Search -> currentPage is AppPage.Search || currentPage is AppPage.Artist || currentPage is AppPage.Album || currentPage is AppPage.ExternalPlaylist
                     AppPage.Library -> currentPage is AppPage.Library || currentPage is AppPage.LikedSongs || currentPage is AppPage.Playlist || currentPage is AppPage.Import
                     AppPage.Wrapped -> currentPage is AppPage.Wrapped

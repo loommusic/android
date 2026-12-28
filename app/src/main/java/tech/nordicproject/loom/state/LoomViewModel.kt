@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,7 @@ sealed class AppPage {
     data object Wrapped : AppPage()
     data object Settings : AppPage()
     data object LikedSongs : AppPage()
+    data class Mix(val number: Int) : AppPage()
     data class Playlist(val playlistId: String) : AppPage()
     data object Import : AppPage()
     data class Artist(val browseId: String) : AppPage()
@@ -105,6 +107,9 @@ data class LoomUiState(
     val likedTracks: List<ApiTrack> = emptyList(),
     val recentTracks: List<ApiTrack> = emptyList(),
     val recommendations: List<ApiTrack> = emptyList(),
+    val mixes: List<DailyMix> = emptyList(),
+    val mixesLoading: Boolean = false,
+    val quickPicks: List<QuickPick> = emptyList(),
 
     // Active Playlist detail
     val activePlaylist: ApiPlaylist? = null,
@@ -252,6 +257,20 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     private var connectCollectJob: Job? = null
     private var lastConnectSyncMs: Long = 0L
 
+    // Mixes, quick picks and what they learn from
+    private var tasteUserId = ""
+    private var tasteLog = TasteLog()
+    private var daily = DailyMusic()
+    private var playHistory: List<ApiTrack> = emptyList()
+    private var playlistTracks: List<ApiTrack> = emptyList()
+    private var picksSeed = System.currentTimeMillis() / 1000
+    private var picksJob: Job? = null
+    private var mixesJob: Job? = null
+    private var mixesTriedAt = 0L
+    private var extendJob: Job? = null
+    private var listenedMs = 0L
+    private var listenNoted = false
+
     init {
         audio.onTrackEnded = { handleTrackEnded() }
         audio.onExternalNext = { playNext() }
@@ -271,9 +290,14 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
         // Smooth 60fps position ticker (16ms when lyrics/visual open, 120ms otherwise)
         viewModelScope.launch {
+            var lastTickMs = System.currentTimeMillis()
             while (isActive) {
                 val st = _state.value
                 val fast = st.nowPlayingOpen || st.visualOpen
+                val tickMs = System.currentTimeMillis()
+                // A long gap means the phone was asleep, not that music played.
+                countListening((tickMs - lastTickMs).coerceIn(0L, 2_000L))
+                lastTickMs = tickMs
                 if (st.isPlaying && st.remoteTargetDeviceId != null) {
                     val step = if (fast) 16L else 120L
                     val nextPos = (st.positionMs + step).let { p ->
@@ -512,6 +536,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         playRequestId++
         stopConnectClient()
         audio.stop()
+        resetTaste()
         viewModelScope.launch {
             if (tok != null) api.logoutRemote(tok) else store.clearToken()
             _state.value = LoomUiState(
@@ -976,7 +1001,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
                 val playlists = plDef.await()
                 val rawLikes = likesDef.await()
-                val recent = dedupTracks(histDef.await())
+                playHistory = histDef.await()
+                val recent = dedupTracks(playHistory).take(20)
                 var recs = dedupTracks(recDef.await())
                 val accounts = accDef.await()
                 val devices = devDef.await()
@@ -1024,26 +1050,178 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
+                loadTaste()
+
                 // Preload lyrics for the restored track automatically so Visual Lyrics is ready immediately!
                 if (restoredTrack != null && _state.value.currentLyrics == null) {
                     fetchLyricsFor(restoredTrack)
                 }
 
-                // Fetch 2x2 playlist mosaic covers asynchronously
-                playlists.take(12).forEach { pl ->
-                    launch {
-                        api.fetchPlaylistDetail(token, pl.id).onSuccess { (_, items) ->
-                            val covers = items.mapNotNull { it.track.coverUrl }.distinct().take(4)
-                            if (covers.isNotEmpty()) {
-                                _state.update { st ->
-                                    st.copy(playlistCovers = st.playlistCovers + (pl.id to covers))
-                                }
-                            }
+                // Playlists give their mosaic covers, and their songs sharpen the mixes
+                val inPlaylists = playlists.take(12).map { pl ->
+                    async {
+                        val tracks = api.fetchPlaylistDetail(token, pl.id).getOrNull()?.second.orEmpty().map { it.track }
+                        val covers = tracks.mapNotNull { it.coverUrl }.distinct().take(4)
+                        if (covers.isNotEmpty()) {
+                            _state.update { st -> st.copy(playlistCovers = st.playlistCovers + (pl.id to covers)) }
                         }
+                        tracks
                     }
                 }
+                playlistTracks = inPlaylists.awaitAll().flatten()
+                refreshPicks()
+                refreshMixes()
             }
         }
+    }
+
+    // ─── Daily Mixes, Quick Picks & Endless Queue ───────────────────────────
+
+    /** The saved mixes of this listener show at once, yesterday's included. */
+    private suspend fun loadTaste() {
+        val userId = _state.value.user?.id ?: return
+        if (userId != tasteUserId) {
+            val (log, saved) = withContext(Dispatchers.IO) { store.loadTasteLog(userId) to store.loadDailyMusic(userId) }
+            tasteUserId = userId
+            tasteLog = log
+            daily = saved
+            _state.update { it.copy(mixes = saved.mixes) }
+        }
+        refreshPicks()
+    }
+
+    private fun resetTaste() {
+        picksJob?.cancel()
+        mixesJob?.cancel()
+        extendJob?.cancel()
+        tasteUserId = ""
+        tasteLog = TasteLog()
+        daily = DailyMusic()
+        playHistory = emptyList()
+        playlistTracks = emptyList()
+        mixesTriedAt = 0L
+        listenedMs = 0L
+        listenNoted = false
+    }
+
+    private fun taste(topArtists: List<ApiWrappedTopArtist>, topTracks: List<ApiWrappedTopTrack>) =
+        Taste(playHistory, _state.value.likedTracks, playlistTracks, topArtists, topTracks, tasteLog)
+
+    private fun refreshPicks() {
+        picksJob?.cancel()
+        picksJob = viewModelScope.launch {
+            val source = daily
+            val recs = _state.value.recommendations
+            val picks = withContext(Dispatchers.Default) {
+                taste(source.topArtists, source.topTracks).quickPicks(source.fresh, recs, picksSeed, 12)
+            }
+            _state.update { it.copy(quickPicks = picks) }
+        }
+    }
+
+    fun newQuickPicks() {
+        picksSeed++
+        refreshPicks()
+    }
+
+    /** Builds today's mixes once a day. Yesterday's stay on screen until the new ones are ready. */
+    fun refreshMixes() {
+        val token = _state.value.token ?: return
+        val userId = tasteUserId
+        val day = mixDay()
+        val now = System.currentTimeMillis()
+        val done = daily.day == day && daily.mixes.isNotEmpty()
+        val nothing = playHistory.isEmpty() && playlistTracks.isEmpty() && _state.value.likedTracks.isEmpty()
+        if (userId.isEmpty() || done || nothing || mixesJob?.isActive == true || now - mixesTriedAt < 300_000L) return
+        mixesTriedAt = now
+        mixesJob = viewModelScope.launch {
+            _state.update { it.copy(mixesLoading = true) }
+            try {
+                val month = api.fetchWrapped(token, "30d").getOrNull() ?: ApiWrapped()
+                val taste = withContext(Dispatchers.Default) { taste(month.topArtists, month.topTracks) }
+                val radios = coroutineScope {
+                    taste.seeds(day).map { seed ->
+                        async { Radio(seed, fetchRadio(seed, 40)) }
+                    }.awaitAll()
+                }
+                val built = withContext(Dispatchers.Default) {
+                    taste.build(radios, day, month.topArtists, month.topTracks)
+                }
+                if (built.mixes.isNotEmpty()) {
+                    daily = built
+                    _state.update { it.copy(mixes = built.mixes) }
+                    refreshPicks()
+                    withContext(Dispatchers.IO) { store.saveDailyMusic(userId, built) }
+                } else if (_state.value.mixes.isEmpty()) {
+                    // No radio reachable: not saved, so the next visit to Home tries again.
+                    val offline = withContext(Dispatchers.Default) { taste.buildOffline(day) }
+                    _state.update { it.copy(mixes = offline) }
+                }
+            } finally {
+                _state.update { it.copy(mixesLoading = false) }
+            }
+        }
+    }
+
+    private suspend fun fetchRadio(seed: ApiTrack, limit: Int): List<ApiTrack> {
+        val radio = runCatching { yt.fetchRadioTracks(seed, limit) }.getOrDefault(emptyList())
+        return radio.map { it.second }
+    }
+
+    private fun noteListen(track: ApiTrack, skipped: Boolean) {
+        val userId = tasteUserId.ifEmpty { return }
+        tasteLog = tasteLog.note(track, skipped)
+        val log = tasteLog
+        viewModelScope.launch(Dispatchers.IO) { store.saveTasteLog(userId, log) }
+    }
+
+    /** Thirty seconds heard, or half of a short song, count as a play. */
+    private fun countListening(elapsedMs: Long) {
+        val st = _state.value
+        val track = st.currentTrack ?: return
+        if (!st.isPlaying || st.audioLoading || st.remoteTargetDeviceId != null || listenNoted) return
+        listenedMs += elapsedMs
+        val half = st.durationMs / 2
+        if (listenedMs < if (half > 1_000L) minOf(half, 30_000L) else 30_000L) return
+        listenNoted = true
+        noteListen(track, skipped = false)
+        extendQueue()
+    }
+
+    /** Called right before [next] replaces the current track: leaving early is a skip. */
+    private fun closeListening(next: ApiTrack) {
+        val cur = _state.value.currentTrack
+        if (cur != null && cur.id != next.id && !listenNoted && listenedMs > 2_000L) noteListen(cur, skipped = true)
+        listenedMs = 0L
+        listenNoted = false
+    }
+
+    /** Near the end of the queue, adds songs close to the last one so the music never loops. */
+    private fun extendQueue() {
+        val st = _state.value
+        val at = st.queue.indexOfFirst { it.id == st.currentTrack?.id }
+        if (st.shuffle || st.repeat || at < 0 || st.queue.lastIndex - at > 2 || extendJob?.isActive == true) return
+        val last = st.queue.last()
+        extendJob = viewModelScope.launch {
+            val more = queueContinuation(fetchRadio(last, 30), st.queue, tasteLog)
+            // Another queue may have started meanwhile.
+            _state.update { if (it.queue.lastOrNull()?.id == last.id) it.copy(queue = it.queue + more) else it }
+        }
+    }
+
+    /** Main button of the home page: all of today's mixes, blended. */
+    fun homeQueue(): List<ApiTrack> {
+        val st = _state.value
+        return blendMixes(st.mixes, 40)
+            .ifEmpty { st.quickPicks.map { it.track } }
+            .ifEmpty { st.recentTracks }
+    }
+
+    /** Mixes are ordered on purpose: they start unshuffled. */
+    fun playInOrder(tracks: List<ApiTrack>) {
+        val first = tracks.firstOrNull() ?: return
+        _state.update { it.copy(shuffle = false) }
+        playTrack(first, tracks)
     }
 
     // ─── Navigation ─────────────────────────────────────────────────────────
@@ -1056,6 +1234,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             st.copy(navStack = nextStack, nowPlayingOpen = false, visualOpen = false)
         }
         when (page) {
+            is AppPage.Home -> refreshMixes()
             is AppPage.Playlist -> fetchPlaylistDetail(page.playlistId)
             is AppPage.Artist -> fetchArtistDetail(page.browseId)
             is AppPage.Album -> fetchCollectionDetail(page.browseId)
@@ -1335,6 +1514,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         val cachedVid = videoIdCache[track.id]
             ?: track.id.removePrefix("yt:").takeIf { track.id.startsWith("yt:") }
 
+        closeListening(track)
         audio.stop()
         _state.update { st ->
             val recent = (listOf(track) + st.recentTracks.filterNot { it.id == track.id }).take(30)

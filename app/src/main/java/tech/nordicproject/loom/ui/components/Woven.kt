@@ -45,7 +45,6 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tech.nordicproject.loom.R
-import tech.nordicproject.loom.data.ApiTrack
 import tech.nordicproject.loom.ui.theme.LoomColors
 
 val DAILY_MIX_ART = listOf(
@@ -183,41 +182,6 @@ fun LoomThread(
         if (knobRadius > 0.dp) {
             val r = knobRadius.toPx()
             drawCircle(color, r, Offset(end.coerceIn(r, max(r, size.width - r)), y))
-        }
-    }
-}
-
-data class DailyMix(val number: Int, val artists: String, val tracks: List<ApiTrack>)
-
-/** Up to five mixes from the listener's own pool. They stay put all day, whatever gets played. */
-object DailyMixes {
-    private const val MIN_TRACKS = 4
-    private const val DAY_MS = 86_400_000L
-    private var cached: Pair<Any, List<DailyMix>>? = null
-
-    fun of(recommendations: List<ApiTrack>, recent: List<ApiTrack>, liked: List<ApiTrack>): List<DailyMix> {
-        val day = System.currentTimeMillis() / DAY_MS
-        val key = listOf(day, recommendations.map { it.id }, recent.isEmpty(), liked.isEmpty())
-        cached?.let { (k, mixes) -> if (k == key) return mixes }
-        return build(recommendations + recent + liked, day).also { cached = key to it }
-    }
-
-    private fun build(pool: List<ApiTrack>, day: Long): List<DailyMix> {
-        val tracks = pool.distinctBy { it.id }
-        // An artist never spans two mixes.
-        val byArtist = tracks.groupBy { it.artists.firstOrNull() ?: "Unknown artist" }
-            .toList()
-            .sortedByDescending { it.second.size }
-        val count = minOf(tracks.size / MIN_TRACKS, byArtist.size, DAILY_MIX_ART.size)
-        if (count == 0) return emptyList()
-        val bins = List(count) { mutableListOf<Pair<String, List<ApiTrack>>>() }
-        byArtist.forEach { group -> bins.minBy { bin -> bin.sumOf { it.second.size } }.add(group) }
-        return bins.mapIndexed { i, bin ->
-            DailyMix(
-                number = i + 1,
-                artists = bin.take(3).joinToString(", ") { it.first },
-                tracks = bin.flatMap { it.second }.shuffled(kotlin.random.Random(day * 31 + i)),
-            )
         }
     }
 }

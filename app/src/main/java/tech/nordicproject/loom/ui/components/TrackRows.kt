@@ -63,6 +63,8 @@ fun LoomTrackRow(
     index: Int? = null,
     /** On a grey block the playing row turns white instead of tinted. */
     raised: Boolean = false,
+    /** Reason this track is suggested, on its own line. */
+    why: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -126,7 +128,7 @@ fun LoomTrackRow(
                             onArtistClick(primaryArtist)
                         },
                 )
-                if (track.durationMs > 0) {
+                if (track.durationMs > 0 && why == null) {
                     Text(
                         text = "  ${track.formattedDuration()}",
                         fontFamily = LoomUiFont,
@@ -134,6 +136,16 @@ fun LoomTrackRow(
                         color = LoomColors.TextMuted,
                     )
                 }
+            }
+            if (why != null) {
+                Text(
+                    text = why,
+                    fontFamily = LoomUiFont,
+                    fontSize = 12.sp,
+                    color = LoomColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         if (isLiked) {

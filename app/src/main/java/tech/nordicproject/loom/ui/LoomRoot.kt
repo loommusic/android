@@ -45,6 +45,7 @@ import tech.nordicproject.loom.ui.screens.HomeScreen
 import tech.nordicproject.loom.ui.screens.ImportPlaylistScreen
 import tech.nordicproject.loom.ui.screens.LibraryScreen
 import tech.nordicproject.loom.ui.screens.LikedSongsScreen
+import tech.nordicproject.loom.ui.screens.MixScreen
 import tech.nordicproject.loom.ui.screens.NowPlayingLyricsScreen
 import tech.nordicproject.loom.ui.screens.PlaylistDetailScreen
 import tech.nordicproject.loom.ui.screens.SearchScreen
@@ -112,7 +113,9 @@ fun LoomRoot(
                         AppPage.Home -> HomeScreen(
                             state = state,
                             onPlayTrack = viewModel::playTrack,
-                            onPlayShuffled = viewModel::playShuffled,
+                            onPlayMix = { viewModel.playInOrder(viewModel.homeQueue()) },
+                            onShuffleMix = { viewModel.playShuffled(viewModel.homeQueue()) },
+                            onNewPicks = viewModel::newQuickPicks,
                             onOpenPage = { viewModel.navigate(it) },
                             onArtistClick = viewModel::openArtistByName,
                             onTrackMore = viewModel::setTrackActionTarget,
@@ -176,6 +179,18 @@ fun LoomRoot(
                             onOpenPage = { viewModel.navigate(it) },
                             onCreatePlaylistClick = { viewModel.setCreatePlaylistDialogOpen(true) },
                             onPlayTrack = viewModel::playTrack,
+                            onPlayShuffled = viewModel::playShuffled,
+                            onArtistClick = viewModel::openArtistByName,
+                            onTrackMore = viewModel::setTrackActionTarget,
+                            bottomPadding = contentBottomPad,
+                        )
+
+                        is AppPage.Mix -> MixScreen(
+                            mix = state.mixes.firstOrNull { it.number == page.number },
+                            state = state,
+                            onBack = { viewModel.goBack() },
+                            onPlayTrack = viewModel::playTrack,
+                            onPlayAll = viewModel::playInOrder,
                             onPlayShuffled = viewModel::playShuffled,
                             onArtistClick = viewModel::openArtistByName,
                             onTrackMore = viewModel::setTrackActionTarget,

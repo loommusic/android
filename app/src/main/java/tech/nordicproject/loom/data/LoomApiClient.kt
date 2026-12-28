@@ -247,8 +247,9 @@ class LoomApiClient(
         return exec(req, "Failed to unlike track.").map { }
     }
 
+    /** Newest first, repeats kept: they show what is on repeat. */
     suspend fun fetchHistory(token: String): Result<List<ApiTrack>> {
-        val req = reqBuilder("/me/history?limit=20", token).get().build()
+        val req = reqBuilder("/me/history?limit=100", token).get().build()
         return exec(req, "Failed to load history.").mapCatching { text ->
             json.decodeFromString<HistoryResponse>(text).history.map { it.track }
         }

@@ -65,16 +65,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tech.nordicproject.loom.data.ApiTrack
+import tech.nordicproject.loom.data.DailyMix
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LibraryTab
 import tech.nordicproject.loom.state.LoomUiState
-import tech.nordicproject.loom.ui.components.LoomPrimaryButton
+import tech.nordicproject.loom.ui.components.DAILY_MIX_ART
 import tech.nordicproject.loom.ui.components.LoomIconButton
 import tech.nordicproject.loom.ui.components.LoomLikedArt
 import tech.nordicproject.loom.ui.components.LoomPlaylistArt
+import tech.nordicproject.loom.ui.components.LoomPrimaryButton
 import tech.nordicproject.loom.ui.components.LoomTrackRow
 import tech.nordicproject.loom.ui.components.PageTitle
 import tech.nordicproject.loom.ui.components.ShelfCard
+import tech.nordicproject.loom.ui.components.WovenArt
 import tech.nordicproject.loom.ui.components.WovenHeader
 import tech.nordicproject.loom.ui.components.rememberBandColors
 import tech.nordicproject.loom.ui.theme.LoomColors
@@ -330,7 +333,41 @@ fun LikedSongsScreen(
     )
 }
 
-/** Header, actions, search field and track list shared by playlists and Liked Songs. */
+private val MIX_BANDS = listOf(0xFFC78666, 0xFF67A79B, 0xFFD1A04D, 0xFFB97395, 0xFF8898CE)
+
+@Composable
+fun MixScreen(
+    mix: DailyMix?,
+    state: LoomUiState,
+    onBack: () -> Unit,
+    onPlayTrack: (ApiTrack, List<ApiTrack>) -> Unit,
+    onPlayAll: (List<ApiTrack>) -> Unit,
+    onPlayShuffled: (List<ApiTrack>) -> Unit,
+    onArtistClick: (String) -> Unit,
+    onTrackMore: (ApiTrack) -> Unit,
+    bottomPadding: Dp,
+) {
+    val art = ((mix?.number ?: 1) - 1).mod(DAILY_MIX_ART.size)
+    TrackCollection(
+        state = state,
+        title = mix?.name ?: "Daily mix",
+        details = mix?.let { "${it.blurb}\n${trackCount(it.tracks.size)}, ${it.minutes} min. New every day." }.orEmpty(),
+        bandColors = listOf(Color(MIX_BANDS[art])),
+        tracks = mix?.tracks.orEmpty(),
+        emptyText = "This mix has made way for a new one.",
+        onBack = onBack,
+        onPlayTrack = onPlayTrack,
+        onPlayAll = onPlayAll,
+        playLabel = "Play mix",
+        onPlayShuffled = onPlayShuffled,
+        onArtistClick = onArtistClick,
+        onTrackMore = onTrackMore,
+        bottomPadding = bottomPadding,
+        artwork = { WovenArt(DAILY_MIX_ART[art], Modifier.size(132.dp).clip(RoundedCornerShape(10.dp))) },
+    )
+}
+
+/** Header, actions, search field and track list shared by playlists, mixes and Liked Songs. */
 @Composable
 private fun TrackCollection(
     state: LoomUiState,
@@ -346,6 +383,8 @@ private fun TrackCollection(
     onTrackMore: (ApiTrack) -> Unit,
     bottomPadding: Dp,
     topActions: @Composable RowScope.() -> Unit = {},
+    onPlayAll: (List<ApiTrack>) -> Unit = { onPlayTrack(it.first(), it) },
+    playLabel: String = "Play all",
     artwork: @Composable () -> Unit,
 ) {
     var query by rememberSaveable(title) { mutableStateOf("") }
@@ -376,14 +415,14 @@ private fun TrackCollection(
             ) {
                 LoomPrimaryButton(
                     enabled = tracks.isNotEmpty(),
-                    onClick = { onPlayTrack(tracks.first(), tracks) },
+                    onClick = { onPlayAll(tracks) },
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                     modifier = Modifier.height(44.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.PlayArrow, null, tint = LoomColors.OnAccent, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Play all", fontFamily = LoomUiFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LoomColors.OnAccent)
+                        Text(playLabel, fontFamily = LoomUiFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LoomColors.OnAccent)
                     }
                 }
                 LoomIconButton(
