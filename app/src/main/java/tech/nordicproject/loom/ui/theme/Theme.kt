@@ -9,7 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -35,15 +35,41 @@ val LOOM_ACCENT_PRESETS: List<LoomAccentPreset> = listOf(
     LoomAccentPreset("Coral Sunset", 0xFFFB7185L),
 )
 
+private val Ink = Color(0xFF2A0F04)
+
+private fun contrast(a: Color, b: Color): Float {
+    val (x, y) = a.luminance() to b.luminance()
+    return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
+}
+
+/** Pushes [accent] away from [background] until it reaches the wanted contrast ratio. */
+private fun readable(accent: Color, background: Color, ratio: Float, dark: Boolean): Color {
+    val target = if (dark) Color.White else Color.Black
+    var c = accent
+    var step = 0f
+    while (step <= 0.7f && contrast(c, background) < ratio) {
+        c = mix(accent, target, step)
+        step += 0.02f
+    }
+    return c
+}
+
+/** Plain sRGB blend, so tones match the desktop and web apps. */
+private fun mix(a: Color, b: Color, t: Float) = Color(
+    red = a.red + (b.red - a.red) * t,
+    green = a.green + (b.green - a.green) * t,
+    blue = a.blue + (b.blue - a.blue) * t,
+)
+
 object LoomColors {
     var IsDark by mutableStateOf(false)
         internal set
 
     var BgWhite by mutableStateOf(Color(0xFFFFFFFF))
         internal set
-    var BgAlabaster by mutableStateOf(Color(0xFFF7F7F9))
+    var BgAlabaster by mutableStateOf(Color(0xFFF6F6F8))
         internal set
-    var BgSubtle by mutableStateOf(Color(0xFFF1F1F4))
+    var BgSubtle by mutableStateOf(Color(0xFFF0F0F3))
         internal set
     var BgHover by mutableStateOf(Color(0xFFE8E8EE))
         internal set
@@ -68,9 +94,18 @@ object LoomColors {
         internal set
     var TextSecondary by mutableStateOf(Color(0xFF55555E))
         internal set
-    var TextMuted by mutableStateOf(Color(0xFF8A8A96))
+    var TextMuted by mutableStateOf(Color(0xFF6C6C78))
         internal set
-    val TextOnBrand = Color(0xFFFFFFFF)
+
+    /** Label or icon on a solid accent surface: warm ink, or white on the darkest accents. */
+    var OnAccent by mutableStateOf(Ink)
+        internal set
+    /** Small accent text that stays readable on the page and on [BrandTint]. */
+    var AccentInk by mutableStateOf(Color(0xFFB0421B))
+        internal set
+    /** Accent for large headings. */
+    var AccentDisplay by mutableStateOf(Color(0xFFE2683B))
+        internal set
 
     val Danger = Color(0xFFDC2626)
     var DangerBg by mutableStateOf(Color(0xFFFEF2F2))
@@ -82,38 +117,41 @@ object LoomColors {
 
     internal fun apply(darkTheme: Boolean, accentHex: Long) {
         val accent = Color(accentHex)
-        val surfaceBase = if (darkTheme) Color(0xFF16161E) else Color(0xFFFFFFFF)
+        val surfaceBase = if (darkTheme) Color(0xFF17171D) else Color(0xFFFFFFFF)
 
         IsDark = darkTheme
         BrandPrimary = accent
-        BrandHover = lerp(accent, Color.Black, 0.14f)
-        BrandPeach = lerp(accent, surfaceBase, if (darkTheme) 0.52f else 0.68f)
-        BrandTint = lerp(accent, surfaceBase, if (darkTheme) 0.80f else 0.88f)
+        BrandHover = mix(accent, Color.Black, 0.14f)
+        BrandPeach = mix(accent, surfaceBase, if (darkTheme) 0.52f else 0.68f)
+        BrandTint = mix(accent, surfaceBase, if (darkTheme) 0.80f else 0.88f)
+        OnAccent = if (contrast(accent, Ink) >= contrast(accent, Color.White)) Ink else Color.White
+        AccentInk = readable(accent, BrandTint, 4.5f, darkTheme)
+        AccentDisplay = readable(accent, surfaceBase, 3.3f, darkTheme)
 
         if (darkTheme) {
-            BgWhite = Color(0xFF0E0E13)
-            BgAlabaster = Color(0xFF16161E)
-            BgSubtle = Color(0xFF1E1E28)
-            BgHover = Color(0xFF282836)
-            BorderSubtle = Color(0xFF22222E)
-            BorderDefault = Color(0xFF2D2D3B)
-            BorderStrong = Color(0xFF3E3E50)
+            BgWhite = Color(0xFF17171D)
+            BgAlabaster = Color(0xFF1F1F27)
+            BgSubtle = Color(0xFF282832)
+            BgHover = Color(0xFF32323E)
+            BorderSubtle = Color(0xFF2A2A34)
+            BorderDefault = Color(0xFF363642)
+            BorderStrong = Color(0xFF464656)
             TextPrimary = Color(0xFFF5F5FA)
             TextSecondary = Color(0xFFA4A4B4)
-            TextMuted = Color(0xFF767686)
+            TextMuted = Color(0xFF9393A3)
             DangerBg = Color(0xFF2D1418)
             SuccessBg = Color(0xFF123020)
         } else {
             BgWhite = Color(0xFFFFFFFF)
-            BgAlabaster = Color(0xFFF7F7F9)
-            BgSubtle = Color(0xFFF1F1F4)
+            BgAlabaster = Color(0xFFF6F6F8)
+            BgSubtle = Color(0xFFF0F0F3)
             BgHover = Color(0xFFE8E8EE)
             BorderSubtle = Color(0xFFECECF0)
             BorderDefault = Color(0xFFDFDFE6)
             BorderStrong = Color(0xFFCCCCD6)
             TextPrimary = Color(0xFF111114)
             TextSecondary = Color(0xFF55555E)
-            TextMuted = Color(0xFF8A8A96)
+            TextMuted = Color(0xFF6C6C78)
             DangerBg = Color(0xFFFEF2F2)
             SuccessBg = Color(0xFFDCFCE7)
         }
@@ -214,9 +252,9 @@ fun LoomTheme(
     val scheme = if (darkTheme) {
         darkColorScheme(
             primary = LoomColors.BrandPrimary,
-            onPrimary = LoomColors.TextOnBrand,
+            onPrimary = LoomColors.OnAccent,
             primaryContainer = LoomColors.BrandTint,
-            onPrimaryContainer = LoomColors.BrandPrimary,
+            onPrimaryContainer = LoomColors.AccentInk,
             secondary = LoomColors.TextPrimary,
             onSecondary = LoomColors.BgWhite,
             background = LoomColors.BgWhite,
@@ -232,9 +270,9 @@ fun LoomTheme(
     } else {
         lightColorScheme(
             primary = LoomColors.BrandPrimary,
-            onPrimary = LoomColors.TextOnBrand,
+            onPrimary = LoomColors.OnAccent,
             primaryContainer = LoomColors.BrandTint,
-            onPrimaryContainer = LoomColors.BrandPrimary,
+            onPrimaryContainer = LoomColors.AccentInk,
             secondary = LoomColors.TextPrimary,
             onSecondary = LoomColors.BgWhite,
             background = LoomColors.BgWhite,

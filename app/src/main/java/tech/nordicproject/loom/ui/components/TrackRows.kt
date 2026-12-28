@@ -2,7 +2,6 @@ package tech.nordicproject.loom.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,13 +61,22 @@ fun LoomTrackRow(
     onArtistClick: (String) -> Unit,
     onMoreClick: () -> Unit,
     index: Int? = null,
+    /** On a grey block the playing row turns white instead of tinted. */
+    raised: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isCurrent) LoomColors.BrandTint else Color.Transparent)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    !isCurrent -> Color.Transparent
+                    !raised -> LoomColors.BrandTint
+                    LoomColors.IsDark -> LoomColors.BgSubtle
+                    else -> LoomColors.BgWhite
+                }
+            )
             .combinedClickable(
                 onClick = onPlay,
                 onLongClick = onMoreClick,
@@ -82,14 +90,14 @@ fun LoomTrackRow(
                 fontFamily = LoomUiFont,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
-                color = if (isCurrent) LoomColors.BrandPrimary else LoomColors.TextMuted,
+                color = if (isCurrent) LoomColors.AccentInk else LoomColors.TextMuted,
                 modifier = Modifier.width(26.dp),
             )
         }
         LoomCoverImage(
             url = track.coverUrl,
             size = 48.dp,
-            radius = 11.dp,
+            radius = 8.dp,
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -97,8 +105,8 @@ fun LoomTrackRow(
                 text = track.title,
                 fontFamily = LoomUiFont,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                fontSize = 14.5.sp,
-                color = if (isCurrent) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                fontSize = 15.sp,
+                color = if (isCurrent) LoomColors.AccentInk else LoomColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -120,7 +128,7 @@ fun LoomTrackRow(
                 )
                 if (track.durationMs > 0) {
                     Text(
-                        text = " • ${track.formattedDuration()}",
+                        text = "  ${track.formattedDuration()}",
                         fontFamily = LoomUiFont,
                         fontSize = 12.sp,
                         color = LoomColors.TextMuted,
@@ -168,7 +176,7 @@ fun TrackActionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = LoomColors.BgWhite,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         Column(
             modifier = Modifier
@@ -180,7 +188,7 @@ fun TrackActionSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(bottom = 16.dp),
             ) {
-                LoomCoverImage(track.coverUrl, size = 54.dp, radius = 13.dp)
+                LoomCoverImage(track.coverUrl, size = 54.dp, radius = 10.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -288,7 +296,7 @@ fun AddToPlaylistDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = LoomColors.BgWhite,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(14.dp),
         title = {
             Text(
                 text = "Add to Playlist",
@@ -314,7 +322,6 @@ fun AddToPlaylistDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(LoomColors.BgAlabaster)
-                                .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(12.dp))
                                 .clickable { onSelect(pl) }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -342,7 +349,7 @@ fun AddToPlaylistDialog(
         },
         confirmButton = {
             TextButton(onClick = onCreateNew) {
-                Text("New Playlist", color = LoomColors.BrandPrimary, fontWeight = FontWeight.Bold)
+                Text("New playlist", color = LoomColors.AccentInk, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

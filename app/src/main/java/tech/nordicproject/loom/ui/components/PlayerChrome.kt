@@ -95,11 +95,10 @@ fun FloatingMiniPlayer(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .shadow(14.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x28111114), spotColor = Color(0x28111114)),
-        shape = RoundedCornerShape(18.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .shadow(14.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x28111114), spotColor = Color(0x28111114)),
+        shape = RoundedCornerShape(14.dp),
         color = if (LoomColors.IsDark) LoomColors.BgAlabaster else LoomColors.BgWhite,
-        border = androidx.compose.foundation.BorderStroke(1.dp, LoomColors.BorderDefault),
     ) {
         Column(modifier = Modifier.clickable(onClick = onOpenNowPlaying)) {
             Row(
@@ -108,7 +107,7 @@ fun FloatingMiniPlayer(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LoomCoverImage(track.coverUrl, size = 44.dp, radius = 11.dp)
+                LoomCoverImage(track.coverUrl, size = 46.dp, radius = 8.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -151,7 +150,7 @@ fun FloatingMiniPlayer(
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .background(LoomColors.BrandPrimary)
                         .clickable(onClick = onTogglePlay),
@@ -159,7 +158,7 @@ fun FloatingMiniPlayer(
                 ) {
                     if (audioLoading) {
                         CircularProgressIndicator(
-                            color = Color.White,
+                            color = LoomColors.OnAccent,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp),
                         )
@@ -167,7 +166,7 @@ fun FloatingMiniPlayer(
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "Play or Pause",
-                            tint = Color.White,
+                            tint = LoomColors.OnAccent,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -181,13 +180,15 @@ fun FloatingMiniPlayer(
                     )
                 }
             }
-            LinearProgressIndicator(
-                progress = { progress },
+            LoomThread(
+                fraction = progress,
+                moving = isPlaying && !audioLoading,
+                amplitude = if (isPlaying && !audioLoading) 3.dp else 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp),
-                color = LoomColors.BrandPrimary,
-                trackColor = LoomColors.BgSubtle,
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 5.dp)
+                    .height(10.dp),
             )
             if (remoteDeviceName != null) {
                 Row(
@@ -203,7 +204,7 @@ fun FloatingMiniPlayer(
                         Icon(
                             imageVector = Icons.Rounded.Devices,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = LoomColors.OnAccent,
                             modifier = Modifier.size(13.dp),
                         )
                         Spacer(Modifier.width(6.dp))
@@ -212,7 +213,7 @@ fun FloatingMiniPlayer(
                             fontFamily = LoomUiFont,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.5.sp,
-                            color = Color.White,
+                            color = LoomColors.OnAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -222,7 +223,7 @@ fun FloatingMiniPlayer(
                         fontFamily = LoomUiFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = LoomColors.OnAccent.copy(alpha = 0.9f),
                     )
                 }
             }
@@ -269,7 +270,6 @@ fun LoomBottomNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (active) LoomColors.BrandTint else Color.Transparent)
                         .clickable { onSelect(page) }
                         .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -277,7 +277,7 @@ fun LoomBottomNavBar(
                     Icon(
                         imageVector = if (active) icons.first else icons.second,
                         contentDescription = label,
-                        tint = if (active) LoomColors.BrandPrimary else LoomColors.TextMuted,
+                        tint = if (active) LoomColors.AccentInk else LoomColors.TextMuted,
                         modifier = Modifier.size(22.dp),
                     )
                     Spacer(Modifier.height(2.dp))
@@ -286,7 +286,7 @@ fun LoomBottomNavBar(
                         fontFamily = LoomUiFont,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 11.sp,
-                        color = if (active) LoomColors.BrandPrimary else LoomColors.TextMuted,
+                        color = if (active) LoomColors.AccentInk else LoomColors.TextMuted,
                     )
                 }
             }
@@ -307,7 +307,7 @@ fun QueueBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = LoomColors.BgWhite,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         Column(
             modifier = Modifier
@@ -329,16 +329,16 @@ fun QueueBottomSheet(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Up Next (${queue.size})",
+                        text = "Up next (${queue.size})",
                         fontFamily = LoomDisplayFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
+                        fontSize = 23.sp,
                         color = LoomColors.TextPrimary,
                     )
                 }
                 if (queue.size > 1) {
                     TextButton(onClick = onClearUpcoming) {
-                        Text("Clear", color = LoomColors.BrandPrimary, fontWeight = FontWeight.SemiBold)
+                        Text("Clear", color = LoomColors.AccentInk, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -373,7 +373,7 @@ fun QueueBottomSheet(
                                     fontFamily = LoomUiFont,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                                     fontSize = 14.sp,
-                                    color = if (active) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                                    color = if (active) LoomColors.AccentInk else LoomColors.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -427,8 +427,8 @@ fun EarlySkipYouTubeBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
-                .shadow(16.dp, RoundedCornerShape(18.dp)),
-            shape = RoundedCornerShape(18.dp),
+                .shadow(16.dp, RoundedCornerShape(14.dp)),
+            shape = RoundedCornerShape(14.dp),
             color = LoomColors.BgWhite,
             border = androidx.compose.foundation.BorderStroke(1.dp, LoomColors.BorderDefault),
         ) {
@@ -463,8 +463,8 @@ fun EarlySkipYouTubeBanner(
                         Text("Later", color = LoomColors.TextSecondary)
                     }
                     Spacer(Modifier.width(8.dp))
-                    DomedPrimarySurface(
-                        radius = 11.dp,
+                    LoomPrimaryButton(
+                        radius = 10.dp,
                         onClick = onConnect,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                     ) {
@@ -473,7 +473,7 @@ fun EarlySkipYouTubeBanner(
                             fontFamily = LoomUiFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = Color.White,
+                            color = LoomColors.OnAccent,
                         )
                     }
                 }
@@ -498,7 +498,7 @@ fun ConnectDeviceSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = LoomColors.BgWhite,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         Column(
             modifier = Modifier
@@ -525,7 +525,7 @@ fun ConnectDeviceSheet(
                         text = "Connect to a device",
                         fontFamily = LoomDisplayFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp,
+                        fontSize = 23.sp,
                         color = LoomColors.TextPrimary,
                     )
                 }
@@ -562,7 +562,7 @@ fun ConnectDeviceSheet(
                     Icon(
                         imageVector = Icons.Rounded.Smartphone,
                         contentDescription = null,
-                        tint = if (thisIsActive) Color.White else LoomColors.TextSecondary,
+                        tint = if (thisIsActive) LoomColors.OnAccent else LoomColors.TextSecondary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -573,7 +573,7 @@ fun ConnectDeviceSheet(
                         fontFamily = LoomUiFont,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.5.sp,
-                        color = if (thisIsActive) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                        color = if (thisIsActive) LoomColors.AccentInk else LoomColors.TextPrimary,
                     )
                     Text(
                         text = if (thisIsActive) "Active playback device" else "Tap to switch playback here",
@@ -593,10 +593,10 @@ fun ConnectDeviceSheet(
             }
 
             Text(
-                text = "SELECT ANOTHER DEVICE",
+                text = "Select another device",
                 fontFamily = LoomUiFont,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 color = LoomColors.TextMuted,
                 modifier = Modifier.padding(top = 4.dp),
             )
@@ -643,7 +643,7 @@ fun ConnectDeviceSheet(
                             Icon(
                                 imageVector = if (dev.deviceType == "desktop") Icons.Rounded.Computer else Icons.Rounded.Smartphone,
                                 contentDescription = null,
-                                tint = if (selected) Color.White else LoomColors.TextSecondary,
+                                tint = if (selected) LoomColors.OnAccent else LoomColors.TextSecondary,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -654,7 +654,7 @@ fun ConnectDeviceSheet(
                                 fontFamily = LoomUiFont,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
-                                color = if (selected) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                                color = if (selected) LoomColors.AccentInk else LoomColors.TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -704,10 +704,10 @@ fun AppUpdateBanner(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .shadow(14.dp, RoundedCornerShape(18.dp))
-                    .clip(RoundedCornerShape(18.dp))
+                    .shadow(14.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(LoomColors.BgWhite)
-                    .border(1.dp, LoomColors.BrandPrimary, RoundedCornerShape(18.dp))
+                    .border(1.dp, LoomColors.BrandPrimary, RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -756,8 +756,8 @@ fun AppUpdateBanner(
                         trackColor = LoomColors.BgSubtle,
                     )
                 } else if (apkReady) {
-                    DomedPrimarySurface(
-                        radius = 11.dp,
+                    LoomPrimaryButton(
+                        radius = 10.dp,
                         onClick = onInstallOrAllow,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -767,7 +767,7 @@ fun AppUpdateBanner(
                             fontFamily = LoomUiFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = Color.White,
+                            color = LoomColors.OnAccent,
                         )
                     }
                 }

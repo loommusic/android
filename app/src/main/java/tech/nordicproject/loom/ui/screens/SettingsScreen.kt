@@ -11,11 +11,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,13 +57,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tech.nordicproject.loom.BuildConfig
 import tech.nordicproject.loom.state.LoomUiState
-import tech.nordicproject.loom.ui.components.DomedPrimarySurface
+import tech.nordicproject.loom.ui.components.DAILY_MIX_ART
+import tech.nordicproject.loom.ui.components.LoomPrimaryButton
 import tech.nordicproject.loom.ui.components.LoomUserAvatar
+import tech.nordicproject.loom.ui.components.PageTitle
+import tech.nordicproject.loom.ui.components.WovenArt
 import tech.nordicproject.loom.ui.theme.LOOM_ACCENT_PRESETS
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
+import tech.nordicproject.loom.ui.theme.LoomUiFont
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: LoomUiState,
@@ -119,13 +121,7 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Settings",
-                    fontFamily = LoomDisplayFont,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 26.sp,
-                    color = LoomColors.TextPrimary,
-                )
+                PageTitle("Settings", "")
             }
         }
 
@@ -148,97 +144,14 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    listOf(
-                        Triple(false, "Light", Color(0xFFFFFFFF) to Color(0xFFF1F1F5)),
-                        Triple(true, "Dark", Color(0xFF0E0E13) to Color(0xFF1D1D27)),
-                    ).forEach { (darkOpt, label, previewPalette) ->
-                        val selected = state.darkMode == darkOpt
-                        val (bgPreview, cardPreview) = previewPalette
-                        val fgPreview = if (darkOpt) Color(0xFFF5F5FA) else Color(0xFF111114)
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(LoomColors.BgWhite)
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) LoomColors.BrandPrimary else LoomColors.BorderSubtle,
-                                    shape = RoundedCornerShape(16.dp),
-                                )
-                                .clickable { onSetDarkMode(darkOpt) }
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(bgPreview)
-                                    .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(10.dp))
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(42.dp)
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                            .background(fgPreview.copy(alpha = 0.85f)),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .width(16.dp)
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                            .background(LoomColors.BrandPrimary),
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    repeat(3) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(18.dp)
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(cardPreview),
-                                        )
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp,
-                                    color = LoomColors.TextPrimary,
-                                )
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(LoomColors.BrandPrimary),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    listOf(false to "Light", true to "Dark").forEach { (darkOption, label) ->
+                        ThemePreview(
+                            dark = darkOption,
+                            label = label,
+                            selected = state.darkMode == darkOption,
+                            onClick = { onSetDarkMode(darkOption) },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
 
@@ -268,57 +181,34 @@ fun SettingsScreen(
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = "#%06X".format(state.accentHex and 0xFFFFFFL),
+                            text = LOOM_ACCENT_PRESETS.firstOrNull { it.argb and 0xFFFFFFL == state.accentHex and 0xFFFFFFL }?.name ?: "Custom",
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = LoomColors.BrandPrimary,
+                            color = LoomColors.AccentInk,
                         )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    LOOM_ACCENT_PRESETS.forEach { preset ->
-                        val selected = (state.accentHex and 0xFFFFFFL) == (preset.argb and 0xFFFFFFL)
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(LoomColors.BgWhite)
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) preset.color else LoomColors.BorderSubtle,
-                                    shape = RoundedCornerShape(12.dp),
-                                )
-                                .clickable { onSetAccentHex(preset.argb) }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(preset.color),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(11.dp),
-                                    )
+                LOOM_ACCENT_PRESETS.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                        row.forEach { preset ->
+                            val selected = (state.accentHex and 0xFFFFFFL) == (preset.argb and 0xFFFFFFL)
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .border(2.dp, if (selected) preset.color else Color.Transparent, CircleShape)
+                                        .clickable(onClickLabel = preset.name) { onSetAccentHex(preset.argb) }
+                                        .padding(5.dp)
+                                        .background(preset.color, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(Icons.Rounded.Check, preset.name, tint = LoomColors.OnAccent, modifier = Modifier.size(20.dp))
+                                    }
                                 }
                             }
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = preset.name,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = LoomColors.TextPrimary,
-                            )
                         }
                     }
                 }
@@ -329,14 +219,14 @@ fun SettingsScreen(
         item {
             SettingsCard(title = "Profile") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LoomUserAvatar(user = user, size = 64.dp)
+                    LoomUserAvatar(user = user, size = 72.dp)
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = user?.displayName?.ifBlank { user.username } ?: "User",
                             fontFamily = LoomDisplayFont,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
+                            fontSize = 21.sp,
                             color = LoomColors.TextPrimary,
                         )
                         Text(user?.email ?: "@${user?.username.orEmpty()}", fontSize = 12.5.sp, color = LoomColors.TextMuted)
@@ -358,7 +248,7 @@ fun SettingsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.CameraAlt, null, tint = LoomColors.BrandPrimary, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text("Photo", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = LoomColors.BrandPrimary)
+                                Text("Photo", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = LoomColors.AccentInk)
                             }
                         }
                     }
@@ -426,14 +316,14 @@ fun SettingsScreen(
                                 text = label,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (active) Color.White else LoomColors.TextPrimary,
+                                color = if (active) LoomColors.OnAccent else LoomColors.TextPrimary,
                             )
                         }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                DomedPrimarySurface(
-                    radius = 12.dp,
+                LoomPrimaryButton(
+                    radius = 10.dp,
                     enabled = !state.settingsSaving,
                     onClick = { onSaveSettings(displayName, username, bio, isPublic, quality) },
                     contentPadding = PaddingValues(0.dp),
@@ -442,9 +332,9 @@ fun SettingsScreen(
                         .height(44.dp),
                 ) {
                     if (state.settingsSaving) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        CircularProgressIndicator(color = LoomColors.OnAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                     } else {
-                        Text("Save Changes", fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Save Changes", fontWeight = FontWeight.Bold, color = LoomColors.OnAccent)
                     }
                 }
             }
@@ -488,7 +378,7 @@ fun SettingsScreen(
                                 text = if (state.ytConnecting) "Waiting..." else "Connect",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = LoomColors.BrandPrimary,
+                                color = LoomColors.AccentInk,
                             )
                         }
                     }
@@ -501,7 +391,6 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(LoomColors.BgWhite)
-                            .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(12.dp))
                             .padding(12.dp),
                     ) {
                         Text("Enter this code on Google:", fontSize = 12.sp, color = LoomColors.TextSecondary)
@@ -516,7 +405,7 @@ fun SettingsScreen(
                                 fontFamily = LoomDisplayFont,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 22.sp,
-                                color = LoomColors.BrandPrimary,
+                                color = LoomColors.AccentInk,
                             )
                             Row {
                                 IconButton(onClick = {
@@ -563,7 +452,6 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(LoomColors.BgAlabaster)
-                    .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(14.dp))
                     .clickable(enabled = !state.updateChecking && !state.updateDownloading, onClick = onCheckForUpdates)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
@@ -630,19 +518,67 @@ private fun SettingsCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(LoomColors.BgAlabaster)
-            .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(20.dp))
             .padding(16.dp),
     ) {
         Text(
             text = title,
             fontFamily = LoomDisplayFont,
             fontWeight = FontWeight.Bold,
-            fontSize = 17.sp,
+            fontSize = 21.sp,
             color = LoomColors.TextPrimary,
         )
         Spacer(Modifier.height(12.dp))
         content()
+    }
+}
+
+/** Miniature of the app in light or dark, with the current accent. */
+@Composable
+private fun ThemePreview(
+    dark: Boolean,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val page = if (dark) Color(0xFF17171D) else Color.White
+    val ink = if (dark) Color(0xFFF5F5FA) else Color(0xFF111114)
+    Column(modifier.clickable(onClick = onClick)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .border(2.dp, if (selected) LoomColors.BrandPrimary else Color.Transparent, RoundedCornerShape(14.dp))
+                .padding(5.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(if (dark) Color(0xFF0E0E13) else Color(0xFFE9E9EC))
+                .padding(8.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(page)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(Modifier.width(62.dp).height(8.dp).background(ink, RoundedCornerShape(3.dp)))
+                Box(Modifier.width(44.dp).height(8.dp).background(LoomColors.BrandPrimary, RoundedCornerShape(3.dp)))
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    DAILY_MIX_ART.take(3).forEach { art ->
+                        WovenArt(art, Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(5.dp)))
+                    }
+                }
+            }
+        }
+        Text(
+            text = label,
+            fontFamily = LoomUiFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            color = LoomColors.TextPrimary,
+            modifier = Modifier.padding(start = 6.dp, top = 6.dp),
+        )
     }
 }

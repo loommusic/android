@@ -1,7 +1,6 @@
 package tech.nordicproject.loom.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,16 +24,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tech.nordicproject.loom.R
 import tech.nordicproject.loom.state.LoomUiState
 import tech.nordicproject.loom.ui.components.LoomCoverImage
+import tech.nordicproject.loom.ui.components.LoomThread
+import tech.nordicproject.loom.ui.components.PageTitle
 import tech.nordicproject.loom.ui.components.SectionHeading
+import tech.nordicproject.loom.ui.components.WovenArt
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
 import tech.nordicproject.loom.ui.theme.LoomUiFont
@@ -52,23 +55,12 @@ fun WrappedScreen(
             .fillMaxSize()
             .background(LoomColors.BgWhite)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = bottomPadding + 24.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = bottomPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
             Column {
-                Text(
-                    text = "Loom Wrapped",
-                    fontFamily = LoomDisplayFont,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 28.sp,
-                    color = LoomColors.TextPrimary,
-                )
-                Text(
-                    text = "Your listening story & top obsessions",
-                    fontSize = 13.5.sp,
-                    color = LoomColors.TextSecondary,
-                )
+                PageTitle("Your", "Wrapped")
                 Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier
@@ -118,80 +110,72 @@ fun WrappedScreen(
             return@LazyColumn
         }
 
-        // Editorial Magazine Hero Card (Top #1 Most Played + Listening Minutes)
+        // Poster: listening time first, then the numbers and the most played track
         item {
-            val shape = RoundedCornerShape(24.dp)
             val topTrack = w.topTracks.firstOrNull()
+            val time = if (w.totalMinutes >= 60) "${w.totalMinutes / 60}h ${w.totalMinutes % 60}m" else "${w.totalMinutes} min"
+            val ink = LoomColors.OnAccent
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(shape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF18151C), Color(0xFF2B1C1B), Color(0xFF3E221A))
-                        )
-                    )
-                    .padding(20.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(LoomColors.BrandPrimary),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                WovenArt(R.drawable.woven_wrapped_m, Modifier.matchParentSize())
+                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                    Text(
+                        text = time,
+                        fontFamily = LoomDisplayFont,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = if (time.length > 6) 60.sp else 76.sp,
+                        lineHeight = 78.sp,
+                        letterSpacing = (-2).sp,
+                        color = ink,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = w.topArtists.firstOrNull()?.let { "of pure music, mostly with ${it.name}." } ?: "of pure music.",
+                        fontFamily = LoomUiFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                        color = ink,
+                        modifier = Modifier.widthIn(max = 230.dp),
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 22.dp),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
                     ) {
-                        Column {
-                            Text(
-                                text = "LISTENING TIME",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp,
-                                color = LoomColors.BrandPeach,
-                            )
-                            Text(
-                                text = "${w.totalMinutes} min",
-                                fontFamily = LoomDisplayFont,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 34.sp,
-                                color = Color.White,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("${w.totalPlays} plays", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
-                            Text("${w.activeDaysCount} active days", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
-                        }
+                        PosterStat("${w.totalPlays}", if (w.totalPlays == 1L) "play" else "plays", ink)
+                        PosterStat("${w.activeDaysCount}", if (w.activeDaysCount == 1L) "active day" else "active days", ink)
                     }
-
+                    Spacer(Modifier.height(96.dp))
                     if (topTrack != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .padding(12.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(LoomColors.BgWhite)
+                                .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            LoomCoverImage(topTrack.coverUrl, size = 56.dp, radius = 12.dp)
+                            LoomCoverImage(topTrack.coverUrl, size = 60.dp, radius = 8.dp)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "#1 MOST PLAYED",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LoomColors.BrandPeach,
-                                )
-                                Text(
                                     text = topTrack.title,
-                                    fontFamily = LoomDisplayFont,
+                                    fontFamily = LoomUiFont,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.5.sp,
-                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    color = LoomColors.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${topTrack.plays} plays",
-                                    fontSize = 12.sp,
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    text = "Your most played track",
+                                    fontFamily = LoomUiFont,
+                                    fontSize = 13.sp,
+                                    color = LoomColors.TextSecondary,
                                 )
                             }
                         }
@@ -200,83 +184,64 @@ fun WrappedScreen(
             }
         }
 
-        // Top Artists
+        // Top artists, each drawn as a thread as long as its share of plays
         if (w.topArtists.isNotEmpty()) {
+            val most = w.topArtists.maxOf { it.plays }.coerceAtLeast(1)
             item { SectionHeading("Top", "artists") }
-            itemsIndexed(w.topArtists.take(6)) { idx, art ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(LoomColors.BgAlabaster)
-                        .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(14.dp))
-                        .clickable { onArtistClick(art.name) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "#${idx + 1}",
-                        fontFamily = LoomDisplayFont,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 16.sp,
-                        color = if (idx == 0) LoomColors.BrandPrimary else LoomColors.TextMuted,
-                        modifier = Modifier.width(34.dp),
-                    )
-                    Text(
-                        text = art.name,
-                        fontFamily = LoomUiFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.5.sp,
-                        color = LoomColors.TextPrimary,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${art.plays} plays",
-                        fontSize = 12.5.sp,
-                        color = LoomColors.TextMuted,
+            itemsIndexed(w.topArtists.take(6)) { _, art ->
+                Column(Modifier.fillMaxWidth().clickable { onArtistClick(art.name) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = art.name,
+                            fontFamily = LoomUiFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.5.sp,
+                            color = LoomColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${art.plays} plays", fontFamily = LoomUiFont, fontSize = 13.sp, color = LoomColors.TextMuted)
+                    }
+                    LoomThread(
+                        fraction = (art.plays.toFloat() / most.toFloat()).coerceIn(0.05f, 1f),
+                        moving = false,
+                        amplitude = 4.dp,
+                        restColor = null,
+                        modifier = Modifier.fillMaxWidth().height(16.dp),
                     )
                 }
             }
         }
 
-        // Top Tracks
+        // Top tracks
         if (w.topTracks.isNotEmpty()) {
             item { SectionHeading("Top", "tracks") }
-            itemsIndexed(w.topTracks.take(8)) { idx, tr ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(LoomColors.BgAlabaster)
-                        .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(14.dp))
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "#${idx + 1}",
-                        fontFamily = LoomDisplayFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = if (idx == 0) LoomColors.BrandPrimary else LoomColors.TextMuted,
-                        modifier = Modifier.width(30.dp),
-                    )
-                    LoomCoverImage(tr.coverUrl, size = 44.dp, radius = 10.dp)
+            itemsIndexed(w.topTracks.take(8)) { _, tr ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    LoomCoverImage(tr.coverUrl, size = 50.dp, radius = 8.dp)
                     Spacer(Modifier.width(12.dp))
                     Text(
                         text = tr.title,
                         fontFamily = LoomUiFont,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         color = LoomColors.TextPrimary,
-                        modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text("${tr.plays}×", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = LoomColors.BrandPrimary)
+                    Text("${tr.plays} plays", fontFamily = LoomUiFont, fontSize = 13.sp, color = LoomColors.TextMuted)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PosterStat(value: String, label: String, color: Color) {
+    Column {
+        Text(value, fontFamily = LoomDisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, lineHeight = 28.sp, color = color)
+        Text(label, fontFamily = LoomUiFont, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = color)
     }
 }

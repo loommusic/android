@@ -5,21 +5,26 @@ import android.graphics.drawable.BitmapDrawable
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,14 +36,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
@@ -53,6 +64,7 @@ import tech.nordicproject.loom.data.ApiPlaylist
 import tech.nordicproject.loom.data.UserProfile
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
+import tech.nordicproject.loom.ui.theme.LoomUiFont
 
 @Composable
 fun LoomCoverImage(
@@ -66,24 +78,17 @@ fun LoomCoverImage(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(LoomColors.BgSubtle),
+            .background(LoomColors.BrandPrimary),
         contentAlignment = Alignment.Center,
     ) {
+        // Plain weave while the cover loads, or when there is none.
+        WovenArt(R.drawable.woven_weave, Modifier.fillMaxSize())
         if (!url.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(url)
                     .crossfade(true)
                     .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                placeholder = painterResource(R.drawable.playlist_empty),
-                error = painterResource(R.drawable.playlist_empty),
-                modifier = Modifier.fillMaxSize().clip(shape),
-            )
-        } else {
-            Image(
-                painter = painterResource(R.drawable.playlist_empty),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().clip(shape),
@@ -93,8 +98,8 @@ fun LoomCoverImage(
 }
 
 /**
- * Spotify-style 2x2 rounded cover mosaic for playlists with >=4 tracks, single cover for 1-3,
- * and our fine film-grain artwork (`playlist_empty.jpg`) for empty playlists.
+ * 2x2 cover mosaic for playlists with four covers or more, a single cover below that,
+ * and a plain woven tile for empty playlists.
  */
 @Composable
 fun LoomPlaylistArt(
@@ -121,16 +126,12 @@ fun LoomPlaylistArt(
                     model = tileUrls[0],
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    placeholder = painterResource(R.drawable.playlist_empty),
-                    error = painterResource(R.drawable.playlist_empty),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 AsyncImage(
                     model = tileUrls[1],
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    placeholder = painterResource(R.drawable.playlist_empty),
-                    error = painterResource(R.drawable.playlist_empty),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -139,16 +140,12 @@ fun LoomPlaylistArt(
                     model = tileUrls[2],
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    placeholder = painterResource(R.drawable.playlist_empty),
-                    error = painterResource(R.drawable.playlist_empty),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 AsyncImage(
                     model = tileUrls[3],
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    placeholder = painterResource(R.drawable.playlist_empty),
-                    error = painterResource(R.drawable.playlist_empty),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -158,34 +155,20 @@ fun LoomPlaylistArt(
     LoomCoverImage(tileUrls.firstOrNull(), size, radius, modifier)
 }
 
-/** True 1:1 square Liked Songs artwork using ContentScale.Crop + crisp white heart. */
+/** Liked Songs artwork: a heart woven in cream on the accent colour. */
 @Composable
 fun LoomLikedArt(
     size: Dp,
-    radius: Dp = 16.dp,
-    heartSize: Dp = (size * 0.4f),
+    radius: Dp = 12.dp,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(radius)
-    Box(
+    WovenArt(
+        res = R.drawable.woven_liked,
         modifier = modifier
             .size(size)
-            .clip(shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            painter = painterResource(R.drawable.liked_gradient),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().clip(shape),
-        )
-        Icon(
-            imageVector = Icons.Rounded.Favorite,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(heartSize),
-        )
-    }
+            .clip(RoundedCornerShape(radius))
+            .background(LoomColors.BrandPrimary),
+    )
 }
 
 @Composable
@@ -216,17 +199,18 @@ fun LoomUserAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(LoomColors.BrandTint)
-            .border(1.5.dp, LoomColors.BorderDefault, CircleShape),
+            // Darker cloth than the accent, so the initial stays readable.
+            .background(lerp(LoomColors.BrandPrimary, Color.Black, 0.42f)),
         contentAlignment = Alignment.Center,
     ) {
-        // Fallback initial always sits behind image so avatar is NEVER an empty circle
+        WovenArt(R.drawable.woven_weave, Modifier.fillMaxSize())
+        // The initial always sits behind the picture, so the avatar is never an empty circle
         Text(
             text = initial,
             fontFamily = LoomDisplayFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.42f).sp,
-            color = LoomColors.BrandPrimary,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = (size.value * 0.5f).sp,
+            color = Color.White,
         )
         if (dataBitmap != null) {
             Image(
@@ -260,15 +244,17 @@ fun SectionHeading(
             text = "$lead ",
             fontFamily = LoomDisplayFont,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 21.sp,
+            fontSize = 25.sp,
+            letterSpacing = (-0.5).sp,
             color = LoomColors.TextPrimary,
         )
         Text(
             text = accent,
             fontFamily = LoomDisplayFont,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 21.sp,
-            color = LoomColors.BrandPrimary,
+            fontSize = 25.sp,
+            letterSpacing = (-0.5).sp,
+            color = LoomColors.AccentDisplay,
         )
     }
 }
@@ -288,9 +274,14 @@ data class ExtractedPalette(
 )
 
 @Composable
-fun rememberCoverPalette(coverUrl: String?): ExtractedPalette {
+fun rememberCoverPalette(coverUrl: String?): ExtractedPalette =
+    rememberCoverPaletteOrNull(coverUrl) ?: ExtractedPalette()
+
+/** Null until the cover has been read. */
+@Composable
+fun rememberCoverPaletteOrNull(coverUrl: String?): ExtractedPalette? {
     val context = LocalContext.current
-    var palette by remember(coverUrl) { mutableStateOf(ExtractedPalette()) }
+    var palette by remember(coverUrl) { mutableStateOf<ExtractedPalette?>(null) }
 
     LaunchedEffect(coverUrl) {
         if (coverUrl.isNullOrBlank()) return@LaunchedEffect
@@ -337,31 +328,142 @@ fun rememberCoverPalette(coverUrl: String?): ExtractedPalette {
     return palette
 }
 
-/** Domed squircle primary button matching desktop Loom's tactile 3D top-lit button aesthetic. */
+/** Solid accent button. Its content must use [LoomColors.OnAccent]. */
 @Composable
-fun DomedPrimarySurface(
+fun LoomPrimaryButton(
     modifier: Modifier = Modifier,
-    radius: Dp = 14.dp,
+    radius: Dp = 10.dp,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(radius)
-    val topHighlight = androidx.compose.ui.graphics.lerp(LoomColors.BrandPrimary, Color.White, 0.22f)
-    val base = modifier
-        .clip(shape)
-        .background(
-            Brush.verticalGradient(
-                listOf(topHighlight, LoomColors.BrandPrimary, LoomColors.BrandHover)
-            )
-        )
-        .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
-    val clickableMod = if (onClick != null) base.clickable(enabled = enabled, onClick = onClick) else base
     Box(
-        modifier = clickableMod.padding(contentPadding),
+        modifier = modifier
+            .clip(RoundedCornerShape(radius))
+            .background(LoomColors.BrandPrimary)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {
         content()
+    }
+}
+
+/** Square grey button holding a single icon. */
+@Composable
+fun LoomIconButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = LoomColors.TextPrimary,
+    background: Color = LoomColors.BgSubtle,
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(background)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Page title in two tones: ink, then the accent word. */
+@Composable
+fun PageTitle(lead: String, accent: String, modifier: Modifier = Modifier, size: TextUnit = 40.sp) {
+    Text(
+        text = buildAnnotatedString {
+            append(lead)
+            if (accent.isNotEmpty()) {
+                if (lead.isNotEmpty() && !lead.endsWith("\n")) append(" ")
+                withStyle(SpanStyle(color = LoomColors.AccentDisplay)) { append(accent) }
+            }
+        },
+        fontFamily = LoomDisplayFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = size,
+        lineHeight = size * 1.02f,
+        letterSpacing = size * -0.025f,
+        color = LoomColors.TextPrimary,
+        modifier = modifier,
+    )
+}
+
+/** Artwork with a title and one muted line, used by every horizontal shelf. */
+@Composable
+fun ShelfCard(
+    title: String,
+    subtitle: String,
+    width: Dp,
+    onClick: () -> Unit,
+    artwork: @Composable () -> Unit,
+) {
+    Column(modifier = Modifier.width(width).clickable(onClick = onClick)) {
+        artwork()
+        Text(
+            text = title,
+            fontFamily = LoomUiFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            color = LoomColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 9.dp),
+        )
+        Text(
+            text = subtitle,
+            fontFamily = LoomUiFont,
+            fontSize = 12.5.sp,
+            color = LoomColors.TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Woven band in the cover colours with the artwork ringed over it, for playlists and albums. */
+@Composable
+fun WovenHeader(
+    bandColors: List<Color>,
+    title: String,
+    onBack: () -> Unit,
+    artwork: @Composable () -> Unit,
+    topActions: @Composable RowScope.() -> Unit = {},
+    details: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxWidth()) {
+        WovenArt(R.drawable.woven_band, Modifier.fillMaxWidth().height(190.dp), threads = bandColors)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LoomIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, background = LoomColors.BgWhite)
+                Spacer(Modifier.weight(1f))
+                topActions()
+            }
+            Row(
+                modifier = Modifier.padding(top = 26.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Box(
+                    Modifier
+                        .shadow(18.dp, RoundedCornerShape(14.dp))
+                        .background(LoomColors.BgWhite, RoundedCornerShape(14.dp))
+                        .padding(4.dp),
+                ) {
+                    artwork()
+                }
+                Column(Modifier.weight(1f).padding(start = 14.dp, bottom = 4.dp)) {
+                    PageTitle(title, "", size = if (title.length > 12) 26.sp else 36.sp)
+                    details()
+                }
+            }
+        }
     }
 }

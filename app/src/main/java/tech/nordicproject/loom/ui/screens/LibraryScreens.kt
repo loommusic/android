@@ -5,13 +5,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,9 +22,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,13 +52,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,10 +68,15 @@ import tech.nordicproject.loom.data.ApiTrack
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LibraryTab
 import tech.nordicproject.loom.state.LoomUiState
-import tech.nordicproject.loom.ui.components.DomedPrimarySurface
+import tech.nordicproject.loom.ui.components.LoomPrimaryButton
+import tech.nordicproject.loom.ui.components.LoomIconButton
 import tech.nordicproject.loom.ui.components.LoomLikedArt
 import tech.nordicproject.loom.ui.components.LoomPlaylistArt
 import tech.nordicproject.loom.ui.components.LoomTrackRow
+import tech.nordicproject.loom.ui.components.PageTitle
+import tech.nordicproject.loom.ui.components.ShelfCard
+import tech.nordicproject.loom.ui.components.WovenHeader
+import tech.nordicproject.loom.ui.components.rememberBandColors
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
 import tech.nordicproject.loom.ui.theme.LoomUiFont
@@ -90,18 +103,12 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
                 .padding(top = 14.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "Library",
-                fontFamily = LoomDisplayFont,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 28.sp,
-                color = LoomColors.TextPrimary,
-            )
+            PageTitle("Your", "library", size = 38.sp, modifier = Modifier.weight(1f))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -111,7 +118,6 @@ fun LibraryScreen(
                         .height(38.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(LoomColors.BgSubtle)
-                        .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(12.dp))
                         .clickable { onOpenPage(AppPage.Import) }
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
@@ -122,16 +128,16 @@ fun LibraryScreen(
                         Text("Import", fontFamily = LoomUiFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     }
                 }
-                DomedPrimarySurface(
-                    radius = 12.dp,
+                LoomPrimaryButton(
+                    radius = 10.dp,
                     onClick = onCreatePlaylistClick,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     modifier = Modifier.height(38.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.Add, null, tint = LoomColors.OnAccent, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("New", fontFamily = LoomUiFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                        Text("New", fontFamily = LoomUiFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = LoomColors.OnAccent)
                     }
                 }
             }
@@ -141,7 +147,7 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(LoomColors.BgSubtle)
                 .padding(4.dp),
@@ -179,77 +185,38 @@ fun LibraryScreen(
         ) { tab ->
             when (tab) {
                 LibraryTab.Playlists -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 20.dp, end = 20.dp, bottom = bottomPadding + 20.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        // Liked Songs Card
-                        item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(LoomColors.BgAlabaster)
-                                    .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(16.dp))
-                                    .clickable { onOpenPage(AppPage.LikedSongs) }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                LoomLikedArt(size = 60.dp, radius = 14.dp)
-                                Spacer(Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Liked Songs",
-                                        fontFamily = LoomDisplayFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        color = LoomColors.TextPrimary,
-                                    )
-                                    Text(
-                                        text = "${state.likedTracks.size} saved tracks",
-                                        fontFamily = LoomUiFont,
-                                        fontSize = 12.5.sp,
-                                        color = LoomColors.TextMuted,
-                                    )
+                    BoxWithConstraints {
+                        val gap = 14.dp
+                        val columns = if (maxWidth > 560.dp) 4 else 2
+                        val card = (maxWidth - 36.dp - gap * (columns - 1)) / columns
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = bottomPadding + 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(gap),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                        ) {
+                            item {
+                                ShelfCard(
+                                    title = "Liked Songs",
+                                    subtitle = trackCount(state.likedTracks.size),
+                                    width = card,
+                                    onClick = { onOpenPage(AppPage.LikedSongs) },
+                                ) {
+                                    LoomLikedArt(size = card, radius = 10.dp)
                                 }
                             }
-                        }
-
-                        items(state.playlists, key = { it.id }) { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(LoomColors.BgAlabaster)
-                                    .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(16.dp))
-                                    .clickable { onOpenPage(AppPage.Playlist(pl.id)) }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                LoomPlaylistArt(
-                                    playlist = pl,
-                                    tileUrls = state.playlistCovers[pl.id].orEmpty(),
-                                    size = 60.dp,
-                                    radius = 14.dp,
-                                )
-                                Spacer(Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = pl.name,
-                                        fontFamily = LoomDisplayFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        color = LoomColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (pl.isPublic) "Public playlist" else "Private playlist",
-                                        fontFamily = LoomUiFont,
-                                        fontSize = 12.5.sp,
-                                        color = LoomColors.TextMuted,
+                            gridItems(state.playlists, key = { it.id }) { pl ->
+                                ShelfCard(
+                                    title = pl.name,
+                                    subtitle = if (pl.isPublic) "Public playlist" else "Private playlist",
+                                    width = card,
+                                    onClick = { onOpenPage(AppPage.Playlist(pl.id)) },
+                                ) {
+                                    LoomPlaylistArt(
+                                        playlist = pl,
+                                        tileUrls = state.playlistCovers[pl.id].orEmpty(),
+                                        size = card,
+                                        radius = 10.dp,
                                     )
                                 }
                             }
@@ -267,8 +234,8 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    DomedPrimarySurface(
-                                        radius = 12.dp,
+                                    LoomPrimaryButton(
+                                        radius = 10.dp,
                                         onClick = { onPlayTrack(state.likedTracks.first(), state.likedTracks) },
                                         contentPadding = PaddingValues(0.dp),
                                         modifier = Modifier
@@ -276,9 +243,9 @@ fun LibraryScreen(
                                             .height(42.dp),
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = LoomColors.OnAccent, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Play All", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Color.White)
+                                            Text("Play all", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = LoomColors.OnAccent)
                                         }
                                     }
                                     Box(
@@ -334,6 +301,8 @@ fun LibraryScreen(
     }
 }
 
+private fun trackCount(n: Int) = "$n track${if (n == 1) "" else "s"}"
+
 @Composable
 fun LikedSongsScreen(
     state: LoomUiState,
@@ -344,71 +313,154 @@ fun LikedSongsScreen(
     onTrackMore: (ApiTrack) -> Unit,
     bottomPadding: Dp,
 ) {
+    TrackCollection(
+        state = state,
+        title = "Liked Songs",
+        details = "${state.likedTracks.size} saved ${if (state.likedTracks.size == 1) "track" else "tracks"}",
+        bandColors = listOf(LoomColors.BrandPrimary),
+        tracks = state.likedTracks,
+        emptyText = "Tap the heart on any track to keep it here.",
+        onBack = onBack,
+        onPlayTrack = onPlayTrack,
+        onPlayShuffled = onPlayShuffled,
+        onArtistClick = onArtistClick,
+        onTrackMore = onTrackMore,
+        bottomPadding = bottomPadding,
+        artwork = { LoomLikedArt(size = 132.dp, radius = 10.dp) },
+    )
+}
+
+/** Header, actions, search field and track list shared by playlists and Liked Songs. */
+@Composable
+private fun TrackCollection(
+    state: LoomUiState,
+    title: String,
+    details: String,
+    bandColors: List<Color>,
+    tracks: List<ApiTrack>,
+    emptyText: String,
+    onBack: () -> Unit,
+    onPlayTrack: (ApiTrack, List<ApiTrack>) -> Unit,
+    onPlayShuffled: (List<ApiTrack>) -> Unit,
+    onArtistClick: (String) -> Unit,
+    onTrackMore: (ApiTrack) -> Unit,
+    bottomPadding: Dp,
+    topActions: @Composable RowScope.() -> Unit = {},
+    artwork: @Composable () -> Unit,
+) {
+    var query by rememberSaveable(title) { mutableStateOf("") }
+    val needle = query.trim()
+    val shown = tracks.withIndex().filter { (_, t) ->
+        needle.isEmpty() || t.title.contains(needle, ignoreCase = true) ||
+            t.artists.any { it.contains(needle, ignoreCase = true) } ||
+            t.album.orEmpty().contains(needle, ignoreCase = true)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(LoomColors.BgWhite).statusBarsPadding(),
         contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
     ) {
         item {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary)
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LoomLikedArt(size = 112.dp, radius = 18.dp)
-                    Spacer(Modifier.width(16.dp))
-                    Column {
-                        Text("COLLECTION", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = LoomColors.BrandPrimary)
-                        Text("Liked Songs", fontFamily = LoomDisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
-                        Text("${state.likedTracks.size} tracks", fontSize = 13.sp, color = LoomColors.TextMuted)
+            WovenHeader(
+                bandColors = bandColors,
+                title = title,
+                onBack = onBack,
+                artwork = artwork,
+                topActions = topActions,
+            ) {
+                Text(details, fontFamily = LoomUiFont, fontSize = 14.sp, color = LoomColors.TextSecondary)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LoomPrimaryButton(
+                    enabled = tracks.isNotEmpty(),
+                    onClick = { onPlayTrack(tracks.first(), tracks) },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    modifier = Modifier.height(44.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = LoomColors.OnAccent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Play all", fontFamily = LoomUiFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LoomColors.OnAccent)
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DomedPrimarySurface(
-                        radius = 12.dp,
-                        enabled = state.likedTracks.isNotEmpty(),
-                        onClick = { onPlayTrack(state.likedTracks.first(), state.likedTracks) },
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Play All", fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(LoomColors.BgSubtle)
-                            .clickable(enabled = state.likedTracks.isNotEmpty()) { onPlayShuffled(state.likedTracks) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Shuffle", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                LoomIconButton(
+                    icon = Icons.Rounded.Shuffle,
+                    description = "Shuffle",
+                    enabled = tracks.isNotEmpty(),
+                    onClick = { onPlayShuffled(tracks) },
+                )
+                if (tracks.isNotEmpty()) {
+                    TrackSearchField(query, { query = it }, Modifier.weight(1f))
                 }
             }
         }
-        itemsIndexed(state.likedTracks, key = { _, t -> t.id }) { idx, tr ->
-            LoomTrackRow(
-                track = tr,
-                index = idx,
-                isCurrent = state.currentTrack?.id == tr.id,
-                isLiked = true,
-                onPlay = { onPlayTrack(tr, state.likedTracks) },
-                onArtistClick = onArtistClick,
-                onMoreClick = { onTrackMore(tr) },
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
+        if (shown.isEmpty()) {
+            item {
+                Text(
+                    text = if (tracks.isEmpty()) emptyText else "No track matches “$needle”.",
+                    fontFamily = LoomUiFont,
+                    fontSize = 14.sp,
+                    color = LoomColors.TextSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .background(LoomColors.BgAlabaster, RoundedCornerShape(14.dp))
+                        .padding(22.dp),
+                )
+            }
+        }
+        // One continuous grey block: only its first and last rows are rounded.
+        itemsIndexed(shown, key = { _, item -> "${item.value.id}_${item.index}" }) { position, item ->
+            val top = if (position == 0) 14.dp else 0.dp
+            val bottom = if (position == shown.lastIndex) 14.dp else 0.dp
+            Box(
+                Modifier
+                    .padding(horizontal = 12.dp)
+                    .background(LoomColors.BgAlabaster, RoundedCornerShape(top, top, bottom, bottom))
+                    .padding(start = 5.dp, end = 5.dp, top = if (position == 0) 5.dp else 1.dp, bottom = if (position == shown.lastIndex) 5.dp else 1.dp),
+            ) {
+                LoomTrackRow(
+                    track = item.value,
+                    isCurrent = state.currentTrack?.id == item.value.id,
+                    isLiked = item.value.id in state.likedIds,
+                    onPlay = { onPlayTrack(item.value, tracks) },
+                    onArtistClick = onArtistClick,
+                    onMoreClick = { onTrackMore(item.value) },
+                    raised = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackSearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        cursorBrush = SolidColor(LoomColors.BrandPrimary),
+        textStyle = TextStyle(fontFamily = LoomUiFont, fontSize = 15.sp, color = LoomColors.TextPrimary),
+        modifier = modifier,
+    ) { field ->
+        Row(
+            modifier = Modifier
+                .height(44.dp)
+                .background(LoomColors.BgSubtle, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Search, null, tint = LoomColors.TextMuted, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f)) {
+                if (value.isEmpty()) {
+                    Text("Search", fontFamily = LoomUiFont, fontSize = 15.sp, color = LoomColors.TextMuted)
+                }
+                field()
+            }
         }
     }
 }
@@ -442,108 +494,43 @@ fun PlaylistDetailScreen(
         return
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(LoomColors.BgWhite).statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
-    ) {
-        item {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IconButton(onClick = onTogglePublic) {
-                            Icon(
-                                imageVector = if (pl.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
-                                contentDescription = "Toggle visibility",
-                                tint = LoomColors.TextSecondary,
-                            )
-                        }
-                        IconButton(onClick = { onDeletePlaylist(pl.id) }) {
-                            Icon(Icons.Rounded.Delete, "Delete playlist", tint = LoomColors.Danger)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LoomPlaylistArt(
-                        playlist = pl,
-                        tileUrls = state.playlistCovers[pl.id].orEmpty(),
-                        size = 116.dp,
-                        radius = 18.dp,
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (pl.isPublic) "PUBLIC PLAYLIST" else "PRIVATE PLAYLIST",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = LoomColors.BrandPrimary,
-                        )
-                        Text(
-                            text = pl.name,
-                            fontFamily = LoomDisplayFont,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 23.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text("${tracks.size} tracks", fontSize = 13.sp, color = LoomColors.TextMuted)
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DomedPrimarySurface(
-                        radius = 12.dp,
-                        enabled = tracks.isNotEmpty(),
-                        onClick = { onPlayTrack(tracks.first(), tracks) },
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Play", fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(LoomColors.BgSubtle)
-                            .clickable(enabled = tracks.isNotEmpty()) { onPlayShuffled(tracks) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Shuffle", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-        }
-        itemsIndexed(state.activePlaylistItems, key = { idx, item -> "${item.effectiveId}_$idx" }) { idx, item ->
-            LoomTrackRow(
-                track = item.track,
-                index = idx,
-                isCurrent = state.currentTrack?.id == item.track.id,
-                isLiked = item.track.id in state.likedIds,
-                onPlay = { onPlayTrack(item.track, tracks) },
-                onArtistClick = onArtistClick,
-                onMoreClick = { onTrackMore(item.track) },
-                modifier = Modifier.padding(horizontal = 12.dp),
+    TrackCollection(
+        state = state,
+        title = pl.name,
+        details = "${if (pl.isPublic) "Public" else "Private"} playlist, ${trackCount(tracks.size)}",
+        bandColors = rememberBandColors(listOfNotNull(pl.coverUrl).ifEmpty { state.playlistCovers[pl.id].orEmpty() }),
+        tracks = tracks,
+        emptyText = "This playlist is empty. Hold any track to add it here.",
+        onBack = onBack,
+        onPlayTrack = onPlayTrack,
+        onPlayShuffled = onPlayShuffled,
+        onArtistClick = onArtistClick,
+        onTrackMore = onTrackMore,
+        bottomPadding = bottomPadding,
+        topActions = {
+            LoomIconButton(
+                icon = if (pl.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
+                description = if (pl.isPublic) "Make private" else "Make public",
+                onClick = onTogglePublic,
+                background = LoomColors.BgWhite,
             )
-        }
-    }
+            LoomIconButton(
+                icon = Icons.Rounded.Delete,
+                description = "Delete playlist",
+                onClick = { onDeletePlaylist(pl.id) },
+                tint = LoomColors.Danger,
+                background = LoomColors.BgWhite,
+            )
+        },
+        artwork = {
+            LoomPlaylistArt(
+                playlist = pl,
+                tileUrls = state.playlistCovers[pl.id].orEmpty(),
+                size = 132.dp,
+                radius = 10.dp,
+            )
+        },
+    )
 }
 
 @Composable
@@ -567,9 +554,9 @@ fun ImportPlaylistScreen(
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary)
         }
         Spacer(Modifier.height(10.dp))
-        Text("Import Playlist", fontFamily = LoomDisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
+        PageTitle("Import from", "anywhere", size = 36.sp)
         Text(
-            text = "Paste a Spotify, Apple Music, Deezer, or YouTube playlist link to bring it straight into Loom.",
+            text = "Paste a Spotify, Apple Music, Deezer, YouTube, or Liner playlist link to bring it straight into Loom.",
             fontSize = 13.5.sp,
             color = LoomColors.TextSecondary,
             modifier = Modifier.padding(top = 4.dp),
@@ -613,8 +600,8 @@ fun ImportPlaylistScreen(
         }
 
         Spacer(Modifier.height(18.dp))
-        DomedPrimarySurface(
-            radius = 14.dp,
+        LoomPrimaryButton(
+            radius = 10.dp,
             enabled = !state.importLoading,
             onClick = { onStartImport(url, customName.takeIf { it.isNotBlank() }) },
             contentPadding = PaddingValues(0.dp),
@@ -623,9 +610,9 @@ fun ImportPlaylistScreen(
                 .height(48.dp),
         ) {
             if (state.importLoading) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                CircularProgressIndicator(color = LoomColors.OnAccent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
             } else {
-                Text("Start Import", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
+                Text("Start import", fontWeight = FontWeight.Bold, color = LoomColors.OnAccent, fontSize = 15.sp)
             }
         }
 
@@ -634,13 +621,12 @@ fun ImportPlaylistScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(LoomColors.BgAlabaster)
-                    .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(16.dp))
                     .padding(16.dp),
             ) {
                 Text(
-                    text = "Status: ${job.status.uppercase()}",
+                    text = "Status: ${job.status.lowercase()}",
                     fontFamily = LoomDisplayFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -664,7 +650,7 @@ fun ImportPlaylistScreen(
                 if (!job.targetPlaylistId.isNullOrBlank()) {
                     Spacer(Modifier.height(10.dp))
                     TextButton(onClick = { onOpenPlaylist(job.targetPlaylistId) }) {
-                        Text("Open Imported Playlist →", color = LoomColors.BrandPrimary, fontWeight = FontWeight.Bold)
+                        Text("Open imported playlist", color = LoomColors.AccentInk, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -681,7 +667,7 @@ fun CreatePlaylistDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = LoomColors.BgWhite,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(14.dp),
         title = { Text("New Playlist", fontFamily = LoomDisplayFont, fontWeight = FontWeight.Bold) },
         text = {
             OutlinedTextField(
@@ -695,7 +681,7 @@ fun CreatePlaylistDialog(
         },
         confirmButton = {
             TextButton(onClick = { if (name.isNotBlank()) onCreate(name) }) {
-                Text("Create", color = LoomColors.BrandPrimary, fontWeight = FontWeight.Bold)
+                Text("Create", color = LoomColors.AccentInk, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

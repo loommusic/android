@@ -1,7 +1,6 @@
 package tech.nordicproject.loom.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,35 +43,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tech.nordicproject.loom.R
 import tech.nordicproject.loom.data.ApiTrack
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LoomUiState
 import tech.nordicproject.loom.state.SearchTab
 import tech.nordicproject.loom.ui.components.LoomCoverImage
 import tech.nordicproject.loom.ui.components.LoomTrackRow
+import tech.nordicproject.loom.ui.components.PageTitle
 import tech.nordicproject.loom.ui.components.SectionHeading
+import tech.nordicproject.loom.ui.components.WovenArt
 import tech.nordicproject.loom.ui.theme.LoomColors
-import tech.nordicproject.loom.ui.theme.LoomDisplayFont
 import tech.nordicproject.loom.ui.theme.LoomUiFont
 
-private data class GenreCardSpec(
-    val name: String,
-    val lightBg: Color,
-    val darkBg: Color,
-    val darkAccentBorder: Color,
-)
-
-private val INTERNATIONAL_GENRES = listOf(
-    GenreCardSpec("Pop", Color(0xFFFFF0EB), Color(0xFF281A18), Color(0xFF4A2B26)),
-    GenreCardSpec("Rap", Color(0xFFEEEFFF), Color(0xFF1A1B2E), Color(0xFF303358)),
-    GenreCardSpec("Electronic", Color(0xFFEAF7FF), Color(0xFF14222D), Color(0xFF233E52)),
-    GenreCardSpec("R&B", Color(0xFFFFEFF6), Color(0xFF281823), Color(0xFF4C2841)),
-    GenreCardSpec("Rock", Color(0xFFF3F1ED), Color(0xFF23201D), Color(0xFF413B34)),
-    GenreCardSpec("Indie", Color(0xFFEDF8F1), Color(0xFF15251D), Color(0xFF264736)),
-    GenreCardSpec("Jazz", Color(0xFFFFF7E8), Color(0xFF282115), Color(0xFF4A3C23)),
-    GenreCardSpec("Lo-Fi", Color(0xFFF2EEFF), Color(0xFF201A2F), Color(0xFF3B2E59)),
-    GenreCardSpec("Afrobeats", Color(0xFFFFEFE6), Color(0xFF2A1D15), Color(0xFF503423)),
-    GenreCardSpec("Classical", Color(0xFFF0F4F8), Color(0xFF182029), Color(0xFF2C3B4C)),
+private val GENRES = listOf(
+    "Pop" to R.drawable.woven_g_pop,
+    "Rap" to R.drawable.woven_g_rap,
+    "Electronic" to R.drawable.woven_g_electronic,
+    "R&B" to R.drawable.woven_g_rnb,
+    "Rock" to R.drawable.woven_g_rock,
+    "Indie" to R.drawable.woven_g_indie,
+    "Jazz" to R.drawable.woven_g_jazz,
+    "Lo-Fi" to R.drawable.woven_g_lofi,
+    "Afrobeats" to R.drawable.woven_g_afrobeats,
+    "Classical" to R.drawable.woven_g_classical,
 )
 
 @Composable
@@ -107,16 +101,10 @@ fun SearchScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 18.dp)
                     .padding(top = 14.dp),
             ) {
-                Text(
-                    text = "Search",
-                    fontFamily = LoomDisplayFont,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 28.sp,
-                    color = LoomColors.TextPrimary,
-                )
+                PageTitle("Search", "")
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = state.searchQuery,
@@ -135,12 +123,12 @@ fun SearchScreen(
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(state.searchQuery) }),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = LoomColors.BrandPrimary,
-                        unfocusedBorderColor = LoomColors.BorderDefault,
-                        focusedContainerColor = LoomColors.BgAlabaster,
-                        unfocusedContainerColor = LoomColors.BgAlabaster,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = LoomColors.BgSubtle,
+                        unfocusedContainerColor = LoomColors.BgSubtle,
                         focusedTextColor = LoomColors.TextPrimary,
                         unfocusedTextColor = LoomColors.TextPrimary,
                         focusedPlaceholderColor = LoomColors.TextMuted,
@@ -202,7 +190,7 @@ fun SearchScreen(
         if (hasResults) {
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(SearchTab.entries) { tab ->
@@ -210,7 +198,7 @@ fun SearchScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (active) LoomColors.BrandPrimary else LoomColors.BgSubtle)
+                                .background(if (active) LoomColors.TextPrimary else LoomColors.BgSubtle)
                                 .clickable { onSelectTab(tab) }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
@@ -219,7 +207,7 @@ fun SearchScreen(
                                 fontFamily = LoomUiFont,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 13.sp,
-                                color = if (active) Color.White else LoomColors.TextSecondary,
+                                color = if (active) LoomColors.BgWhite else LoomColors.TextSecondary,
                             )
                         }
                     }
@@ -232,27 +220,23 @@ fun SearchScreen(
             ) {
                 item {
                     Column {
-                        SectionHeading("Top", "artists", modifier = Modifier.padding(horizontal = 20.dp))
+                        SectionHeading("Top", "artists", modifier = Modifier.padding(horizontal = 18.dp))
                         Spacer(Modifier.height(10.dp))
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(state.searchBundle.artists, key = { it.browseId }) { art ->
                                 Column(
                                     modifier = Modifier
                                         .width(114.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(LoomColors.BgAlabaster)
-                                        .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(16.dp))
-                                        .clickable { onOpenPage(AppPage.Artist(art.browseId)) }
-                                        .padding(10.dp),
+                                        .clickable { onOpenPage(AppPage.Artist(art.browseId)) },
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     LoomCoverImage(
                                         url = art.avatarUrl,
-                                        size = 84.dp,
-                                        radius = 42.dp,
+                                        size = 104.dp,
+                                        radius = 52.dp,
                                         modifier = Modifier.clip(CircleShape),
                                     )
                                     Spacer(Modifier.height(8.dp))
@@ -285,7 +269,7 @@ fun SearchScreen(
                 state.searchResults.isNotEmpty()
             ) {
                 item {
-                    SectionHeading("Songs", "", modifier = Modifier.padding(horizontal = 20.dp))
+                    SectionHeading("Songs", "", modifier = Modifier.padding(horizontal = 18.dp))
                 }
                 val list = if (state.searchTab == SearchTab.All) state.searchResults.take(6) else state.searchResults
                 items(list, key = { it.id }) { track ->
@@ -307,10 +291,10 @@ fun SearchScreen(
             ) {
                 item {
                     Column {
-                        SectionHeading("Albums", "& EPs", modifier = Modifier.padding(horizontal = 20.dp))
+                        SectionHeading("Albums", "& EPs", modifier = Modifier.padding(horizontal = 18.dp))
                         Spacer(Modifier.height(10.dp))
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(state.searchBundle.albums, key = { it.browseId }) { alb ->
@@ -319,7 +303,7 @@ fun SearchScreen(
                                         .width(134.dp)
                                         .clickable { onOpenPage(AppPage.Album(alb.browseId)) },
                                 ) {
-                                    LoomCoverImage(alb.coverUrl, size = 134.dp, radius = 16.dp)
+                                    LoomCoverImage(alb.coverUrl, size = 134.dp, radius = 10.dp)
                                     Spacer(Modifier.height(7.dp))
                                     Text(
                                         text = alb.title,
@@ -351,10 +335,10 @@ fun SearchScreen(
             ) {
                 item {
                     Column {
-                        SectionHeading("Featured", "playlists", modifier = Modifier.padding(horizontal = 20.dp))
+                        SectionHeading("Featured", "playlists", modifier = Modifier.padding(horizontal = 18.dp))
                         Spacer(Modifier.height(10.dp))
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(state.searchBundle.playlists, key = { it.browseId }) { pl ->
@@ -363,7 +347,7 @@ fun SearchScreen(
                                         .width(134.dp)
                                         .clickable { onOpenPage(AppPage.ExternalPlaylist(pl.browseId)) },
                                 ) {
-                                    LoomCoverImage(pl.coverUrl, size = 134.dp, radius = 16.dp)
+                                    LoomCoverImage(pl.coverUrl, size = 134.dp, radius = 10.dp)
                                     Spacer(Modifier.height(7.dp))
                                     Text(
                                         text = pl.title,
@@ -392,7 +376,7 @@ fun SearchScreen(
             // Recent Searches + International Genre Browser
             if (state.recentSearches.isNotEmpty()) {
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                         SectionHeading("Recent", "searches")
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -401,7 +385,6 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(LoomColors.BgAlabaster)
-                                        .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(12.dp))
                                         .clickable { onSubmitSearch(q) }
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
                                 ) {
@@ -414,36 +397,30 @@ fun SearchScreen(
             }
 
             item {
-                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    SectionHeading("Browse", "genres")
+                Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                    SectionHeading("Browse by", "genre")
                     Spacer(Modifier.height(12.dp))
-                    INTERNATIONAL_GENRES.chunked(2).forEach { pair ->
+                    GENRES.chunked(2).forEach { pair ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            pair.forEach { spec ->
-                                val bg = if (LoomColors.IsDark) spec.darkBg else spec.lightBg
-                                val borderCol = if (LoomColors.IsDark) spec.darkAccentBorder else LoomColors.BorderSubtle
+                            pair.forEach { (name, art) ->
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(68.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(bg)
-                                        .border(1.dp, borderCol, RoundedCornerShape(16.dp))
-                                        .clickable { onBrowseGenre(spec.name) }
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.CenterStart,
+                                        .height(92.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onBrowseGenre(name) },
                                 ) {
+                                    WovenArt(art, Modifier.matchParentSize())
                                     Text(
-                                        text = spec.name,
-                                        fontFamily = LoomDisplayFont,
+                                        text = name,
+                                        fontFamily = LoomUiFont,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 16.5.sp,
-                                        color = LoomColors.TextPrimary,
+                                        fontSize = 17.sp,
+                                        color = Color.White,
+                                        modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 13.dp, vertical = 10.dp),
                                     )
                                 }
                             }

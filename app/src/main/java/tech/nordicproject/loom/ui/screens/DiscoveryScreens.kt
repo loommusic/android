@@ -1,7 +1,6 @@
 package tech.nordicproject.loom.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,10 +46,13 @@ import coil.compose.AsyncImage
 import tech.nordicproject.loom.data.ApiTrack
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LoomUiState
-import tech.nordicproject.loom.ui.components.DomedPrimarySurface
+import tech.nordicproject.loom.ui.components.LoomPrimaryButton
 import tech.nordicproject.loom.ui.components.LoomCoverImage
+import tech.nordicproject.loom.ui.components.LoomIconButton
 import tech.nordicproject.loom.ui.components.LoomTrackRow
 import tech.nordicproject.loom.ui.components.SectionHeading
+import tech.nordicproject.loom.ui.components.WovenHeader
+import tech.nordicproject.loom.ui.components.rememberBandColors
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
 import tech.nordicproject.loom.ui.theme.LoomUiFont
@@ -95,13 +97,13 @@ fun ArtistScreen(
     ) {
         // Rounded Artist Hero Banner
         item {
-            val shape = RoundedCornerShape(24.dp)
+            val shape = RoundedCornerShape(14.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .padding(top = 10.dp)
-                    .height(230.dp)
+                    .height(260.dp)
                     .clip(shape)
                     .background(Color(0xFF1A1A20)),
             ) {
@@ -140,18 +142,12 @@ fun ArtistScreen(
                         .padding(18.dp),
                 ) {
                     Text(
-                        text = "ARTIST",
-                        fontFamily = LoomUiFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.5.sp,
-                        letterSpacing = 1.2.sp,
-                        color = LoomColors.BrandPeach,
-                    )
-                    Text(
                         text = artist.name,
                         fontFamily = LoomDisplayFont,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 28.sp,
+                        fontSize = if (artist.name.length > 12) 36.sp else 50.sp,
+                        lineHeight = 52.sp,
+                        letterSpacing = (-1).sp,
                         color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -166,17 +162,17 @@ fun ArtistScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        DomedPrimarySurface(
-                            radius = 12.dp,
+                        LoomPrimaryButton(
+                            radius = 10.dp,
                             enabled = artist.topSongs.isNotEmpty(),
                             onClick = { onPlayTrack(artist.topSongs.first(), artist.topSongs) },
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                             modifier = Modifier.height(38.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.PlayArrow, null, tint = LoomColors.OnAccent, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Play", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                                Text("Play", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = LoomColors.OnAccent)
                             }
                         }
                         Box(
@@ -249,7 +245,7 @@ fun ArtistScreen(
                                     .width(134.dp)
                                     .clickable { onOpenPage(AppPage.Album(alb.browseId)) },
                             ) {
-                                LoomCoverImage(alb.coverUrl, 134.dp, 16.dp)
+                                LoomCoverImage(alb.coverUrl, 134.dp, 10.dp)
                                 Spacer(Modifier.height(6.dp))
                                 Text(alb.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(alb.subtitle.ifEmpty { "Album" }, fontSize = 11.5.sp, color = LoomColors.TextMuted, maxLines = 1)
@@ -276,7 +272,7 @@ fun ArtistScreen(
                                     .width(134.dp)
                                     .clickable { onOpenPage(AppPage.Album(alb.browseId)) },
                             ) {
-                                LoomCoverImage(alb.coverUrl, 134.dp, 16.dp)
+                                LoomCoverImage(alb.coverUrl, 134.dp, 10.dp)
                                 Spacer(Modifier.height(6.dp))
                                 Text(alb.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(alb.subtitle.ifEmpty { "Single" }, fontSize = 11.5.sp, color = LoomColors.TextMuted, maxLines = 1)
@@ -321,9 +317,8 @@ fun ArtistScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(LoomColors.BgAlabaster)
-                        .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(18.dp))
                         .padding(16.dp),
                 ) {
                     Text("About", fontFamily = LoomDisplayFont, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -385,6 +380,7 @@ fun CollectionDetailScreen(
         return
     }
 
+    val covers = listOfNotNull(col.coverUrl)
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -393,92 +389,55 @@ fun CollectionDetailScreen(
         contentPadding = PaddingValues(bottom = bottomPadding + 24.dp),
     ) {
         item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            WovenHeader(
+                bandColors = rememberBandColors(covers),
+                title = col.title,
+                onBack = onBack,
+                artwork = { LoomCoverImage(col.coverUrl, size = 132.dp, radius = 10.dp) },
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = LoomColors.TextPrimary)
+                if (!col.artistName.isNullOrBlank()) {
+                    Text(
+                        text = col.artistName,
+                        fontFamily = LoomUiFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = LoomColors.AccentInk,
+                        modifier = Modifier.clickable {
+                            if (!col.artistBrowseId.isNullOrBlank()) onOpenArtist(col.artistBrowseId)
+                            else onArtistClick(col.artistName)
+                        },
+                    )
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LoomCoverImage(col.coverUrl, size = 128.dp, radius = 18.dp)
-                    Spacer(Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isAlbum) "ALBUM" else "PLAYLIST",
-                            fontFamily = LoomUiFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.5.sp,
-                            letterSpacing = 1.sp,
-                            color = LoomColors.BrandPrimary,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = col.title,
-                            fontFamily = LoomDisplayFont,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 21.sp,
-                            color = LoomColors.TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!col.artistName.isNullOrBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = col.artistName,
-                                fontFamily = LoomUiFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                color = LoomColors.BrandPrimary,
-                                modifier = Modifier.clickable {
-                                    if (!col.artistBrowseId.isNullOrBlank()) onOpenArtist(col.artistBrowseId)
-                                    else onArtistClick(col.artistName)
-                                },
-                            )
-                        }
-                        if (col.subtitle.isNotBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(col.subtitle, fontSize = 12.sp, color = LoomColors.TextMuted, maxLines = 2)
-                        }
+                Text(
+                    text = col.subtitle.ifBlank { if (isAlbum) "Album" else "Playlist" },
+                    fontFamily = LoomUiFont,
+                    fontSize = 13.sp,
+                    color = LoomColors.TextSecondary,
+                    maxLines = 2,
+                )
+            }
+            Row(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LoomPrimaryButton(
+                    enabled = col.tracks.isNotEmpty(),
+                    onClick = { onPlayTrack(col.tracks.first(), col.tracks) },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    modifier = Modifier.height(44.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = LoomColors.OnAccent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Play all", fontFamily = LoomUiFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LoomColors.OnAccent)
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DomedPrimarySurface(
-                        radius = 12.dp,
-                        enabled = col.tracks.isNotEmpty(),
-                        onClick = { onPlayTrack(col.tracks.first(), col.tracks) },
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Play All", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(LoomColors.BgSubtle)
-                            .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(12.dp))
-                            .clickable(enabled = col.tracks.isNotEmpty()) { onPlayShuffled(col.tracks) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Shuffle, null, tint = LoomColors.TextPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Shuffle", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = LoomColors.TextPrimary)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
+                LoomIconButton(
+                    icon = Icons.Rounded.Shuffle,
+                    description = "Shuffle",
+                    enabled = col.tracks.isNotEmpty(),
+                    onClick = { onPlayShuffled(col.tracks) },
+                )
             }
         }
 

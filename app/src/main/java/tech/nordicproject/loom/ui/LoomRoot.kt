@@ -99,7 +99,7 @@ fun LoomRoot(
 
             else -> {
                 val hasMiniPlayer = state.currentTrack != null
-                val contentBottomPad = if (hasMiniPlayer) 152.dp else 78.dp
+                val contentBottomPad = if (hasMiniPlayer) 160.dp else 78.dp
 
                 // Main Page Content Shell with smooth transitions
                 AnimatedContent(

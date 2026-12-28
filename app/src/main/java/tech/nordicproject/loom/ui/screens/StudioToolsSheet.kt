@@ -102,7 +102,7 @@ fun StudioToolsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = LoomColors.BgWhite,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         AnimatedContent(
             targetState = state.studioSheetView,
@@ -237,7 +237,7 @@ private fun CompactToolTile(
                 .background(if (active) LoomColors.BrandPrimary else LoomColors.BrandTint),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = if (active) Color.White else LoomColors.BrandPrimary, modifier = Modifier.size(18.dp))
+            Icon(icon, null, tint = if (active) LoomColors.OnAccent else LoomColors.BrandPrimary, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(12.dp))
         Text(
@@ -259,7 +259,7 @@ private fun CompactToolTile(
                 fontFamily = LoomUiFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
-                color = if (active) LoomColors.BrandPrimary else LoomColors.TextMuted,
+                color = if (active) LoomColors.AccentInk else LoomColors.TextMuted,
             )
         }
         Spacer(Modifier.width(4.dp))
@@ -299,7 +299,7 @@ private fun AudioFxPanel(
                 Text("Audio FX", fontFamily = LoomDisplayFont, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             }
             TextButton(onClick = onReset) {
-                Text("Reset", color = LoomColors.BrandPrimary, fontWeight = FontWeight.Bold)
+                Text("Reset", color = LoomColors.AccentInk, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -324,7 +324,7 @@ private fun AudioFxPanel(
                         text = lbl,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (active) Color.White else LoomColors.TextPrimary,
+                        color = if (active) LoomColors.OnAccent else LoomColors.TextPrimary,
                         maxLines = 1,
                     )
                 }
@@ -347,7 +347,7 @@ private fun AudioFxPanel(
                         text = "x${"%.2f".format(s).trimEnd('0').trimEnd('.')}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (active) LoomColors.BrandPrimary else LoomColors.TextSecondary,
+                        color = if (active) LoomColors.AccentInk else LoomColors.TextSecondary,
                     )
                 }
             }
@@ -357,7 +357,7 @@ private fun AudioFxPanel(
         Column {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Speed", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                Text("${"%.2f".format(fx.speed)}x", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = LoomColors.BrandPrimary)
+                Text("${"%.2f".format(fx.speed)}x", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = LoomColors.AccentInk)
             }
             Slider(
                 value = fx.speed,
@@ -376,7 +376,7 @@ private fun AudioFxPanel(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Pitch", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                 val pitchLabel = if (fx.linkSpeedPitch) "Linked (Vinyl)" else "${"%+.1f".format(fx.pitchSemitones)} st"
-                Text(pitchLabel, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = LoomColors.BrandPrimary)
+                Text(pitchLabel, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = LoomColors.AccentInk)
             }
             Slider(
                 value = fx.pitchSemitones,
@@ -508,7 +508,7 @@ private fun EqualizerPanel(
                         text = preset.name,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (active) Color.White else LoomColors.TextPrimary,
+                        color = if (active) LoomColors.OnAccent else LoomColors.TextPrimary,
                     )
                 }
             }
@@ -518,9 +518,8 @@ private fun EqualizerPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(LoomColors.BgAlabaster)
-                .border(1.dp, LoomColors.BorderSubtle, RoundedCornerShape(16.dp))
                 .padding(horizontal = 6.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
@@ -535,7 +534,7 @@ private fun EqualizerPanel(
                         text = "%+.0f".format(db),
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (kotlin.math.abs(db) > 0.2f && state.fx.eqEnabled) LoomColors.BrandPrimary else LoomColors.TextMuted,
+                        color = if (kotlin.math.abs(db) > 0.2f && state.fx.eqEnabled) LoomColors.AccentInk else LoomColors.TextMuted,
                     )
                     Slider(
                         value = db,
@@ -623,7 +622,7 @@ private fun VisualLyricsPickerPanel(
                     fontWeight = FontWeight.Bold,
                     color = when {
                         hasSyllableLyrics -> LoomColors.Success
-                        lyricsPending -> LoomColors.BrandPrimary
+                        lyricsPending -> LoomColors.AccentInk
                         else -> LoomColors.TextMuted
                     },
                 )
@@ -640,12 +639,12 @@ private fun VisualLyricsPickerPanel(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(LoomColors.BgAlabaster)
                         .border(
                             width = if (active) 2.dp else 1.dp,
                             color = if (active) LoomColors.BrandPrimary else LoomColors.BorderDefault,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                         )
                         .clickable { onSelectMode(mode) }
                         .padding(10.dp),
@@ -713,7 +712,7 @@ private fun VisualLyricsPickerPanel(
                             fontFamily = LoomDisplayFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = if (active) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                            color = if (active) LoomColors.AccentInk else LoomColors.TextPrimary,
                         )
                         Text(mode.tag, fontSize = 11.sp, color = LoomColors.TextMuted)
                     }
@@ -794,12 +793,12 @@ private fun SleeperPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(if (active) LoomColors.BrandTint else LoomColors.BgAlabaster)
                 .border(
                     width = 1.dp,
                     color = if (active) LoomColors.BrandPrimary else LoomColors.BorderSubtle,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                 )
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -810,7 +809,7 @@ private fun SleeperPanel(
                 fontFamily = LoomDisplayFont,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = if (hasCountdown) 30.sp else 18.sp,
-                color = if (active) LoomColors.BrandPrimary else LoomColors.TextPrimary,
+                color = if (active) LoomColors.AccentInk else LoomColors.TextPrimary,
             )
             Text(
                 text = if (active) {
@@ -830,7 +829,6 @@ private fun SleeperPanel(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(LoomColors.BgWhite)
-                                .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(10.dp))
                                 .clickable { onAdjustMinutes(delta) }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
@@ -859,7 +857,6 @@ private fun SleeperPanel(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(LoomColors.BgAlabaster)
-                            .border(1.dp, LoomColors.BorderDefault, RoundedCornerShape(12.dp))
                             .clickable { onSetMinutes(mins) }
                             .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
@@ -896,7 +893,7 @@ private fun SleeperPanel(
                 fontFamily = LoomUiFont,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
-                color = if (state.sleepEndOfTrack) Color.White else LoomColors.TextPrimary,
+                color = if (state.sleepEndOfTrack) LoomColors.OnAccent else LoomColors.TextPrimary,
             )
         }
     }

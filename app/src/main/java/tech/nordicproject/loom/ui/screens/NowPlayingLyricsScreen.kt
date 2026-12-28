@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,7 +35,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
@@ -63,9 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +79,7 @@ import tech.nordicproject.loom.data.formatMs
 import tech.nordicproject.loom.state.LoomUiState
 import tech.nordicproject.loom.ui.components.ExtractedPalette
 import tech.nordicproject.loom.ui.components.LoomCoverImage
+import tech.nordicproject.loom.ui.components.LoomThread
 import tech.nordicproject.loom.ui.components.rememberCoverPalette
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
@@ -145,9 +142,8 @@ fun NowPlayingLyricsScreen(
                 Row(
                     modifier = Modifier
                         .height(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                         .clickable(onClick = onClose)
                         .padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -169,7 +165,6 @@ fun NowPlayingLyricsScreen(
                                 if (state.nowPlayingShowLyrics) LoomColors.BrandPrimary
                                 else Color.White.copy(alpha = 0.14f)
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                             .clickable { onToggleShowLyrics(!state.nowPlayingShowLyrics) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -183,7 +178,6 @@ fun NowPlayingLyricsScreen(
                                 if (state.fx.hasAnyActiveFx) LoomColors.BrandPrimary
                                 else Color.White.copy(alpha = 0.14f)
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                             .clickable(onClick = onOpenStudioTools),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -210,11 +204,11 @@ fun NowPlayingLyricsScreen(
                             LoomCoverImage(
                                 url = track.coverUrl,
                                 size = 300.dp,
-                                radius = 24.dp,
+                                radius = 12.dp,
                                 modifier = Modifier
                                     .fillMaxWidth(0.86f)
                                     .aspectRatio(1f)
-                                    .shadow(28.dp, RoundedCornerShape(24.dp)),
+                                    .shadow(28.dp, RoundedCornerShape(12.dp)),
                             )
                             Spacer(Modifier.height(26.dp))
                             Row(
@@ -226,7 +220,7 @@ fun NowPlayingLyricsScreen(
                                         text = track.title,
                                         fontFamily = LoomDisplayFont,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 23.sp,
+                                        fontSize = 28.sp,
                                         color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -282,7 +276,7 @@ fun NowPlayingLyricsScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Sleek Custom Loom Studio Seekbar (smooth pill track + circular thumb, zero M3 vertical bar!)
+            // Seek bar: the thread
             val dur = state.durationMs.coerceAtLeast(1L)
             var dragging by remember { mutableStateOf(false) }
             var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -316,41 +310,15 @@ fun NowPlayingLyricsScreen(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.fillMaxWidth().height(20.dp)) {
-                    val trackH = if (dragging) 7.dp.toPx() else 5.dp.toPx()
-                    val cy = size.height * 0.5f
-                    val radius = CornerRadius(trackH * 0.5f, trackH * 0.5f)
-                    // Inactive track
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.22f),
-                        topLeft = Offset(0f, cy - trackH * 0.5f),
-                        size = Size(size.width, trackH),
-                        cornerRadius = radius,
-                    )
-                    // Active progress track
-                    val fillW = (size.width * currentFraction).coerceIn(0f, size.width)
-                    if (fillW > 0f) {
-                        drawRoundRect(
-                            color = Color.White,
-                            topLeft = Offset(0f, cy - trackH * 0.5f),
-                            size = Size(fillW, trackH),
-                            cornerRadius = radius,
-                        )
-                    }
-                    // Clean circular glowing thumb
-                    val thumbR = if (dragging) 8.dp.toPx() else 6.dp.toPx()
-                    val thumbX = fillW.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.26f),
-                        radius = thumbR * 1.55f,
-                        center = Offset(thumbX, cy),
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = thumbR,
-                        center = Offset(thumbX, cy),
-                    )
-                }
+                LoomThread(
+                    fraction = currentFraction,
+                    moving = state.isPlaying && !dragging,
+                    amplitude = if (state.isPlaying && !dragging) 5.dp else 0.dp,
+                    color = Color.White,
+                    restColor = Color.White.copy(alpha = 0.28f),
+                    knobRadius = if (dragging) 9.dp else 7.dp,
+                    modifier = Modifier.fillMaxWidth().height(24.dp),
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
