@@ -1,5 +1,29 @@
 package tech.nordicproject.loom.ui.screens
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import tech.nordicproject.loom.ui.components.DragHandle
+import tech.nordicproject.loom.ui.components.DragList
+import tech.nordicproject.loom.ui.components.RowKey
+import tech.nordicproject.loom.ui.components.dragArea
+import tech.nordicproject.loom.ui.components.OwnCollections
+import java.util.Locale
+import tech.nordicproject.loom.R
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -66,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tech.nordicproject.loom.data.ApiTrack
 import tech.nordicproject.loom.data.DailyMix
+import tech.nordicproject.loom.data.MixSettings
 import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LibraryTab
 import tech.nordicproject.loom.state.LoomUiState
@@ -75,11 +100,15 @@ import tech.nordicproject.loom.ui.components.LoomLikedArt
 import tech.nordicproject.loom.ui.components.LoomPlaylistArt
 import tech.nordicproject.loom.ui.components.LoomPrimaryButton
 import tech.nordicproject.loom.ui.components.LoomTrackRow
+import tech.nordicproject.loom.ui.components.MixActions
+import tech.nordicproject.loom.ui.components.MixCard
+import tech.nordicproject.loom.ui.components.MixLink
 import tech.nordicproject.loom.ui.components.PageTitle
 import tech.nordicproject.loom.ui.components.ShelfCard
 import tech.nordicproject.loom.ui.components.WovenArt
 import tech.nordicproject.loom.ui.components.WovenHeader
 import tech.nordicproject.loom.ui.components.rememberBandColors
+import tech.nordicproject.loom.ui.components.tempoAndKey
 import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
 import tech.nordicproject.loom.ui.theme.LoomUiFont
@@ -94,6 +123,7 @@ fun LibraryScreen(
     onPlayShuffled: (List<ApiTrack>) -> Unit,
     onArtistClick: (String) -> Unit,
     onTrackMore: (ApiTrack) -> Unit,
+    mixActions: MixActions,
     bottomPadding: Dp,
 ) {
     Column(
@@ -118,8 +148,8 @@ fun LibraryScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .height(42.dp)
+                        .clip(CircleShape)
                         .background(LoomColors.BgSubtle)
                         .clickable { onOpenPage(AppPage.Import) }
                         .padding(horizontal = 14.dp),
@@ -132,10 +162,9 @@ fun LibraryScreen(
                     }
                 }
                 LoomPrimaryButton(
-                    radius = 10.dp,
                     onClick = onCreatePlaylistClick,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(38.dp),
+                    modifier = Modifier.height(42.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Add, null, tint = LoomColors.OnAccent, modifier = Modifier.size(17.dp))
@@ -151,7 +180,7 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(CircleShape)
                 .background(LoomColors.BgSubtle)
                 .padding(4.dp),
         ) {
@@ -160,17 +189,17 @@ fun LibraryScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .background(if (active) LoomColors.BgWhite else Color.Transparent)
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 11.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = tab.label,
                         fontFamily = LoomUiFont,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         color = if (active) LoomColors.TextPrimary else LoomColors.TextMuted,
                         maxLines = 1,
                     )
@@ -198,15 +227,13 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(gap),
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
-                            item {
-                                ShelfCard(
-                                    title = "Liked Songs",
-                                    subtitle = trackCount(state.likedTracks.size),
-                                    width = card,
-                                    onClick = { onOpenPage(AppPage.LikedSongs) },
-                                ) {
-                                    LoomLikedArt(size = card, radius = 10.dp)
-                                }
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                OwnCollections(
+                                    likedCount = state.likedTracks.size,
+                                    savedCount = state.cachedTracks.size,
+                                    onOpenLiked = { onOpenPage(AppPage.LikedSongs) },
+                                    onOpenSaved = { onOpenPage(AppPage.CachedSongs) },
+                                )
                             }
                             gridItems(state.playlists, key = { it.id }) { pl ->
                                 ShelfCard(
@@ -219,7 +246,7 @@ fun LibraryScreen(
                                         playlist = pl,
                                         tileUrls = state.playlistCovers[pl.id].orEmpty(),
                                         size = card,
-                                        radius = 10.dp,
+                                        radius = 24.dp,
                                     )
                                 }
                             }
@@ -238,7 +265,6 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     LoomPrimaryButton(
-                                        radius = 10.dp,
                                         onClick = { onPlayTrack(state.likedTracks.first(), state.likedTracks) },
                                         contentPadding = PaddingValues(0.dp),
                                         modifier = Modifier
@@ -255,7 +281,7 @@ fun LibraryScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(CircleShape)
                                             .background(LoomColors.BgSubtle)
                                             .clickable { onPlayShuffled(state.likedTracks) },
                                         contentAlignment = Alignment.Center,
@@ -267,6 +293,12 @@ fun LibraryScreen(
                                         }
                                     }
                                 }
+                            }
+                            item {
+                                MixCard(
+                                    MixSettings.LIKED, state.mixSettings, mixActions, Modifier.padding(vertical = 6.dp),
+                                    state.mixSorting, state.sortUndo, sortable = state.likedTracks.size > 2,
+                                )
                             }
                         }
                         itemsIndexed(state.likedTracks, key = { _, t -> t.id }) { idx, tr ->
@@ -314,6 +346,7 @@ fun LikedSongsScreen(
     onPlayShuffled: (List<ApiTrack>) -> Unit,
     onArtistClick: (String) -> Unit,
     onTrackMore: (ApiTrack) -> Unit,
+    mixActions: MixActions,
     bottomPadding: Dp,
 ) {
     TrackCollection(
@@ -328,9 +361,57 @@ fun LikedSongsScreen(
         onPlayShuffled = onPlayShuffled,
         onArtistClick = onArtistClick,
         onTrackMore = onTrackMore,
+        mixSource = MixSettings.LIKED,
+        mixActions = mixActions,
         bottomPadding = bottomPadding,
-        artwork = { LoomLikedArt(size = 132.dp, radius = 10.dp) },
+        artwork = { LoomLikedArt(size = 210.dp, radius = 21.dp) },
     )
+}
+
+@Composable
+fun CachedSongsScreen(
+    state: LoomUiState,
+    onBack: () -> Unit,
+    onPlayTrack: (ApiTrack, List<ApiTrack>) -> Unit,
+    onPlayShuffled: (List<ApiTrack>) -> Unit,
+    onArtistClick: (String) -> Unit,
+    onTrackMore: (ApiTrack) -> Unit,
+    onOpenSettings: () -> Unit,
+    bottomPadding: Dp,
+) {
+    TrackCollection(
+        state = state,
+        title = "Cached Songs",
+        details = "${trackCount(state.cachedTracks.size)} on this phone, ${formatSize(state.cacheBytes)}. They start at once, even offline.",
+        bandColors = listOf(LoomColors.AccentDeep),
+        tracks = state.cachedTracks,
+        emptyText = "Songs you play are kept here, and start at once the next time. On Wi-Fi, Loom also saves a few it expects you to play.",
+        onBack = onBack,
+        onPlayTrack = onPlayTrack,
+        onPlayShuffled = onPlayShuffled,
+        onArtistClick = onArtistClick,
+        onTrackMore = onTrackMore,
+        bottomPadding = bottomPadding,
+        topActions = {
+            LoomIconButton(Icons.Rounded.Tune, "Cache settings", onOpenSettings, background = LoomColors.BgWhite)
+        },
+        artwork = {
+            WovenArt(
+                R.drawable.woven_saved,
+                Modifier.size(210.dp).clip(RoundedCornerShape(21.dp)).background(LoomColors.AccentDeep),
+            )
+        },
+    )
+}
+
+fun formatSize(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    val gb = mb / 1024
+    return when {
+        mb < 1000 -> "%.0f MB".format(Locale.US, mb)
+        gb % 1.0 < 0.05 -> "%.0f GB".format(Locale.US, gb)
+        else -> "%.1f GB".format(Locale.US, gb)
+    }
 }
 
 private val MIX_BANDS = listOf(0xFFC78666, 0xFF67A79B, 0xFFD1A04D, 0xFFB97395, 0xFF8898CE)
@@ -363,7 +444,7 @@ fun MixScreen(
         onArtistClick = onArtistClick,
         onTrackMore = onTrackMore,
         bottomPadding = bottomPadding,
-        artwork = { WovenArt(DAILY_MIX_ART[art], Modifier.size(132.dp).clip(RoundedCornerShape(10.dp))) },
+        artwork = { WovenArt(DAILY_MIX_ART[art], Modifier.size(210.dp).clip(RoundedCornerShape(21.dp))) },
     )
 }
 
@@ -384,6 +465,9 @@ private fun TrackCollection(
     bottomPadding: Dp,
     topActions: @Composable RowScope.() -> Unit = {},
     onPlayAll: (List<ApiTrack>) -> Unit = { onPlayTrack(it.first(), it) },
+    /** For the lists that can be mixed. */
+    mixSource: String? = null,
+    mixActions: MixActions? = null,
     playLabel: String = "Play all",
     artwork: @Composable () -> Unit,
 ) {
@@ -395,8 +479,32 @@ private fun TrackCollection(
             t.album.orEmpty().contains(needle, ignoreCase = true)
     }
 
+    val mixed = mixSource != null && state.mixSettings.source(mixSource).on
+
+    // Songs are moved among all the others, not among a few found ones.
+    val movable = mixSource != null && mixActions != null && needle.isEmpty() && tracks.size > 1
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    // A new one for each order, so that rows are in place the very moment the list changes.
+    val drag = remember(tracks) { DragList(list, scope) }
+    fun move(from: Int, to: Int) {
+        // The same song twice side by side: nothing would change.
+        if ((minOf(from, to)..maxOf(from, to)).all { tracks.getOrNull(it) == tracks.getOrNull(from) }) drag.clear()
+        if (mixSource != null) mixActions?.move?.invoke(mixSource, from, to)
+    }
+    LaunchedEffect(drag, drag.held) {
+        if (drag.held) with(density) { drag.scrollNearEdges(bottomPadding.toPx(), 90.dp.toPx()) }
+    }
+
+    Box(
+        Modifier.fillMaxSize().background(LoomColors.BgWhite).clipToBounds()
+            .then(if (movable) Modifier.dragArea(drag, { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }, ::move) else Modifier),
+    ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(LoomColors.BgWhite).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize(),
+        state = list,
         contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
     ) {
         item {
@@ -436,6 +544,14 @@ private fun TrackCollection(
                 }
             }
         }
+        if (mixSource != null && mixActions != null && tracks.size > 1) {
+            item {
+                MixCard(
+                    mixSource, state.mixSettings, mixActions, Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    state.mixSorting, state.sortUndo, sortable = tracks.size > 2,
+                )
+            }
+        }
         if (shown.isEmpty()) {
             item {
                 Text(
@@ -452,26 +568,86 @@ private fun TrackCollection(
             }
         }
         // One continuous grey block: only its first and last rows are rounded.
-        itemsIndexed(shown, key = { _, item -> "${item.value.id}_${item.index}" }) { position, item ->
-            val top = if (position == 0) 14.dp else 0.dp
-            val bottom = if (position == shown.lastIndex) 14.dp else 0.dp
+        itemsIndexed(shown, key = { _, item -> RowKey(item.index, item.value.id) }) { position, item ->
+            val top = if (position == 0) 24.dp else 0.dp
+            val bottom = if (position == shown.lastIndex) 24.dp else 0.dp
+            val inHand = drag.from == item.index
+            val aside by animateFloatAsState(drag.shift(item.index), label = "aside")
             Box(
                 Modifier
                     .padding(horizontal = 12.dp)
                     .background(LoomColors.BgAlabaster, RoundedCornerShape(top, top, bottom, bottom))
+                    .graphicsLayer {
+                        translationY = aside
+                        alpha = if (inHand) 0f else 1f
+                    }
                     .padding(start = 5.dp, end = 5.dp, top = if (position == 0) 5.dp else 1.dp, bottom = if (position == shown.lastIndex) 5.dp else 1.dp),
             ) {
-                LoomTrackRow(
-                    track = item.value,
-                    isCurrent = state.currentTrack?.id == item.value.id,
-                    isLiked = item.value.id in state.likedIds,
-                    onPlay = { onPlayTrack(item.value, tracks) },
-                    onArtistClick = onArtistClick,
-                    onMoreClick = { onTrackMore(item.value) },
-                    raised = true,
-                )
+                Column {
+                    LoomTrackRow(
+                        track = item.value,
+                        isCurrent = state.currentTrack?.id == item.value.id,
+                        isLiked = item.value.id in state.likedIds,
+                        onPlay = { onPlayTrack(item.value, tracks) },
+                        onArtistClick = onArtistClick,
+                        onMoreClick = { onTrackMore(item.value) },
+                        raised = true,
+                        tempo = if (mixed) state.heardSongs[item.value.id]?.tempoAndKey() else null,
+                        handle = if (!movable) null else {
+                            {
+                                DragHandle(
+                                    title = item.value.title,
+                                    onGrab = {
+                                        drag.start(item.index)
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onStep = { by -> if (item.index + by in tracks.indices) move(item.index, item.index + by) },
+                                )
+                            }
+                        },
+                    )
+                    // Only between songs that do follow each other: a search leaves some out.
+                    val next = shown.getOrNull(position + 1)?.takeIf { mixed && it.index == item.index + 1 && it.value.id != item.value.id }
+                    if (next != null && mixSource != null && mixActions != null) {
+                        // While a song is in the air, who follows whom is not known.
+                        Box(Modifier.graphicsLayer { alpha = if (drag.active) 0f else 1f }) {
+                            MixLink(
+                                source = mixSource,
+                                settings = state.mixSettings,
+                                from = item.value,
+                                to = next.value,
+                                heard = state.heardSongs,
+                                live = state.currentTrack?.id == item.value.id && state.mixReadyId == next.value.id,
+                                onEdit = { mixActions.edit(mixSource, item.value, next.value) },
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+    tracks.getOrNull(drag.from)?.let { track ->
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clearAndSetSemantics { }
+                .offset { IntOffset(0, drag.top.roundToInt()) }
+                .padding(horizontal = 17.dp, vertical = 1.dp)
+                .shadow(12.dp, RoundedCornerShape(20.dp))
+                .background(if (LoomColors.IsDark) LoomColors.BgSubtle else LoomColors.BgWhite, RoundedCornerShape(20.dp)),
+        ) {
+            LoomTrackRow(
+                track = track,
+                isCurrent = false,
+                isLiked = track.id in state.likedIds,
+                onPlay = {},
+                onArtistClick = {},
+                onMoreClick = {},
+                tempo = if (mixed) state.heardSongs[track.id]?.tempoAndKey() else null,
+                handle = { DragHandle(track.title, {}, null) },
+            )
+        }
+    }
     }
 }
 
@@ -488,8 +664,8 @@ private fun TrackSearchField(value: String, onChange: (String) -> Unit, modifier
         Row(
             modifier = Modifier
                 .height(44.dp)
-                .background(LoomColors.BgSubtle, RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp),
+                .background(LoomColors.BgSubtle, CircleShape)
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.Search, null, tint = LoomColors.TextMuted, modifier = Modifier.size(18.dp))
@@ -514,6 +690,7 @@ fun PlaylistDetailScreen(
     onDeletePlaylist: (String) -> Unit,
     onArtistClick: (String) -> Unit,
     onTrackMore: (ApiTrack) -> Unit,
+    mixActions: MixActions,
     bottomPadding: Dp,
 ) {
     val pl = state.activePlaylist
@@ -545,6 +722,8 @@ fun PlaylistDetailScreen(
         onPlayShuffled = onPlayShuffled,
         onArtistClick = onArtistClick,
         onTrackMore = onTrackMore,
+        mixSource = pl.id,
+        mixActions = mixActions,
         bottomPadding = bottomPadding,
         topActions = {
             LoomIconButton(
@@ -565,7 +744,7 @@ fun PlaylistDetailScreen(
             LoomPlaylistArt(
                 playlist = pl,
                 tileUrls = state.playlistCovers[pl.id].orEmpty(),
-                size = 132.dp,
+                size = 210.dp,
                 radius = 10.dp,
             )
         },
@@ -617,7 +796,7 @@ fun ImportPlaylistScreen(
             value = url,
             onValueChange = { url = it },
             label = { Text("Playlist URL") },
-            singleLine = true,
+            maxLines = 3,
             shape = RoundedCornerShape(14.dp),
             colors = colors,
             modifier = Modifier.fillMaxWidth(),
@@ -686,6 +865,10 @@ fun ImportPlaylistScreen(
                     fontSize = 12.5.sp,
                     color = LoomColors.TextSecondary,
                 )
+                job.error?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(err, fontSize = 12.5.sp, color = LoomColors.Danger)
+                }
                 if (!job.targetPlaylistId.isNullOrBlank()) {
                     Spacer(Modifier.height(10.dp))
                     TextButton(onClick = { onOpenPlaylist(job.targetPlaylistId) }) {

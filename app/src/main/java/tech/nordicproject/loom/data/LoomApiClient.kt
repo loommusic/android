@@ -22,6 +22,9 @@ import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+/** The server answered, and refused. Anything else is a connection problem. */
+class ApiException(val code: Int, message: String) : IllegalStateException(message)
+
 class LoomApiClient(
     private val sessionStore: SessionStore,
     val http: OkHttpClient = OkHttpClient.Builder()
@@ -62,7 +65,7 @@ class LoomApiClient(
                 http.newCall(request).execute().use { res ->
                     val text = res.body?.string().orEmpty()
                     if (!res.isSuccessful) {
-                        throw IllegalStateException(extractError(text, fallbackErr))
+                        throw ApiException(res.code, extractError(text, fallbackErr))
                     }
                     text
                 }
@@ -196,6 +199,28 @@ class LoomApiClient(
             .delete()
             .build()
         return exec(req, "Failed to remove track.").map { }
+    }
+
+    /** Moves one item of a playlist. */
+    suspend fun moveInPlaylist(token: String, playlistId: String, from: Int, to: Int): Result<Unit> {
+        val payload = buildJsonObject {
+            put("fromIndex", from)
+            put("toIndex", to)
+        }.toString()
+        val req = reqBuilder("/playlists/$playlistId/reorder", token).patch(payload.toRequestBody(jsonMedia)).build()
+        return exec(req, "The new order could not be saved.").map { }
+    }
+
+    /** Saves the whole order at once. False when the server does not know how to do it yet. */
+    suspend fun orderPlaylist(token: String, playlistId: String, itemIds: List<String>): Result<Boolean> {
+        val payload = buildJsonObject {
+            put("itemIds", buildJsonArray { itemIds.forEach { add(JsonPrimitive(it)) } })
+        }.toString()
+        val req = reqBuilder("/playlists/$playlistId/order", token).patch(payload.toRequestBody(jsonMedia)).build()
+        val result = exec(req, "The new order could not be saved.")
+        val error = result.exceptionOrNull()
+        if (error is ApiException && error.code == 404 && error.message == "Not Found") return Result.success(false)
+        return result.map { true }
     }
 
     suspend fun deletePlaylist(token: String, playlistId: String): Result<Unit> {
@@ -458,6 +483,7 @@ class LoomApiClient(
         context: android.content.Context,
         token: String,
         track: ApiTrack,
+        onFound: () -> Unit = {},
     ): java.io.File? = withContext(Dispatchers.IO) {
         runCatching {
             val tid = URLEncoder.encode(track.id, "UTF-8")
@@ -468,6 +494,7 @@ class LoomApiClient(
                 .build()
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
+                onFound()
                 val bytes = res.body?.bytes() ?: return@use null
                 if (bytes.size < 4096) return@use null
                 val mime = res.header("Content-Type").orEmpty().lowercase()

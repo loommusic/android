@@ -12,17 +12,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
 import tech.nordicproject.loom.state.LoomViewModel
 import tech.nordicproject.loom.ui.LoomRoot
 import tech.nordicproject.loom.ui.theme.LoomTheme
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: LoomViewModel by viewModels()
+    private val viewModel: LoomViewModel by lazy {
+        ViewModelProvider(
+            application as LoomApp,
+            ViewModelProvider.AndroidViewModelFactory.getInstance(application),
+        )[LoomViewModel::class.java]
+    }
 
     private val photoPickerLauncher =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -70,7 +75,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 BackHandler(enabled = true) {
                     if (!viewModel.goBack()) {
-                        finish()
+                        // Like the home button: the app reopens where it was.
+                        moveTaskToBack(true)
                     }
                 }
                 LoomRoot(
@@ -84,6 +90,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        viewModel.setUiVisible(false)
+        super.onStop()
     }
 
     override fun onResume() {

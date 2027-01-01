@@ -107,6 +107,12 @@ object LoomColors {
     var AccentDisplay by mutableStateOf(Color(0xFFE2683B))
         internal set
 
+    /** The accent dyed almost black: second cloth colour. */
+    var AccentDeep by mutableStateOf(Color(0xFF431F12))
+        internal set
+    /** Undyed thread, for woven artwork on a coloured cloth. */
+    val Thread = Color(0xFFFFF1E2)
+
     val Danger = Color(0xFFDC2626)
     var DangerBg by mutableStateOf(Color(0xFFFEF2F2))
         internal set
@@ -122,6 +128,7 @@ object LoomColors {
         IsDark = darkTheme
         BrandPrimary = accent
         BrandHover = mix(accent, Color.Black, 0.14f)
+        AccentDeep = mix(accent, Color(0xFF1A0E0A), 0.80f)
         BrandPeach = mix(accent, surfaceBase, if (darkTheme) 0.52f else 0.68f)
         BrandTint = mix(accent, surfaceBase, if (darkTheme) 0.80f else 0.88f)
         OnAccent = if (contrast(accent, Ink) >= contrast(accent, Color.White)) Ink else Color.White

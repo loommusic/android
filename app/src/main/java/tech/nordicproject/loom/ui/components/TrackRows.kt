@@ -65,12 +65,16 @@ fun LoomTrackRow(
     raised: Boolean = false,
     /** Reason this track is suggested, on its own line. */
     why: String? = null,
+    /** Tempo and key, in place of the length. */
+    tempo: String? = null,
     modifier: Modifier = Modifier,
+    /** At the very end, to move the song. */
+    handle: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(
                 when {
                     !isCurrent -> Color.Transparent
@@ -98,8 +102,8 @@ fun LoomTrackRow(
         }
         LoomCoverImage(
             url = track.coverUrl,
-            size = 48.dp,
-            radius = 8.dp,
+            size = 52.dp,
+            radius = 14.dp,
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -128,9 +132,10 @@ fun LoomTrackRow(
                             onArtistClick(primaryArtist)
                         },
                 )
-                if (track.durationMs > 0 && why == null) {
+                if (why == null && (tempo != null || track.durationMs > 0)) {
                     Text(
-                        text = "  ${track.formattedDuration()}",
+                        text = "  ${tempo ?: track.formattedDuration()}",
+                        maxLines = 1,
                         fontFamily = LoomUiFont,
                         fontSize = 12.sp,
                         color = LoomColors.TextMuted,
@@ -166,6 +171,7 @@ fun LoomTrackRow(
                 modifier = Modifier.size(19.dp),
             )
         }
+        handle?.invoke()
     }
 }
 
@@ -184,6 +190,7 @@ fun TrackActionSheet(
     onGoToArtist: () -> Unit,
     onReportWrongAudio: () -> Unit = {},
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    onRemoveFromCache: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -247,6 +254,11 @@ fun TrackActionSheet(
             if (track.artists.isNotEmpty()) {
                 SheetActionItem(Icons.Rounded.Person, "Go to Artist (${track.artists.first()})") {
                     onGoToArtist(); onDismiss()
+                }
+            }
+            if (onRemoveFromCache != null) {
+                SheetActionItem(Icons.Rounded.Delete, "Remove from this phone") {
+                    onRemoveFromCache(); onDismiss()
                 }
             }
             SheetActionItem(

@@ -384,8 +384,7 @@ fun CollectionDetailScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(LoomColors.BgWhite)
-            .statusBarsPadding(),
+            .background(LoomColors.BgWhite),
         contentPadding = PaddingValues(bottom = bottomPadding + 24.dp),
     ) {
         item {
@@ -393,7 +392,7 @@ fun CollectionDetailScreen(
                 bandColors = rememberBandColors(covers),
                 title = col.title,
                 onBack = onBack,
-                artwork = { LoomCoverImage(col.coverUrl, size = 132.dp, radius = 10.dp) },
+                artwork = { LoomCoverImage(col.coverUrl, size = 210.dp, radius = 21.dp) },
             ) {
                 if (!col.artistName.isNullOrBlank()) {
                     Text(

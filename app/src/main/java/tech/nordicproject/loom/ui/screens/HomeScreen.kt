@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,9 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,13 +69,10 @@ import tech.nordicproject.loom.state.AppPage
 import tech.nordicproject.loom.state.LoomUiState
 import tech.nordicproject.loom.ui.components.DAILY_MIX_ART
 import tech.nordicproject.loom.ui.components.LoomCoverImage
-import tech.nordicproject.loom.ui.components.LoomIconButton
-import tech.nordicproject.loom.ui.components.LoomLikedArt
 import tech.nordicproject.loom.ui.components.LoomPlaylistArt
-import tech.nordicproject.loom.ui.components.LoomPrimaryButton
 import tech.nordicproject.loom.ui.components.LoomTrackRow
 import tech.nordicproject.loom.ui.components.LoomUserAvatar
-import tech.nordicproject.loom.ui.components.PageTitle
+import tech.nordicproject.loom.ui.components.OwnCollections
 import tech.nordicproject.loom.ui.components.SectionHeading
 import tech.nordicproject.loom.ui.components.ShelfCard
 import tech.nordicproject.loom.ui.components.WovenArt
@@ -98,6 +94,8 @@ fun HomeScreen(
 ) {
     val displayName = state.user?.displayName?.takeIf { it.isNotBlank() }
         ?: state.user?.username ?: "Listener"
+    // A name can start with a symbol alone: take the first word that reads as one.
+    val firstName = displayName.split(' ').firstOrNull { w -> w.any(Char::isLetterOrDigit) } ?: displayName
     val canPlayMix = state.mixes.isNotEmpty() || state.quickPicks.isNotEmpty() || state.recentTracks.isNotEmpty()
     val pickedIds = state.quickPicks.map { it.track.id }.toSet()
     val moreForYou = state.recommendations.filterNot { it.id in pickedIds }.take(12)
@@ -108,95 +106,83 @@ fun HomeScreen(
             .background(LoomColors.BgWhite),
         contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
     ) {
-        // Brand and account
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_loom_logo),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(LoomColors.BrandPrimary),
-                        modifier = Modifier.size(26.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Loom",
-                        fontFamily = LoomDisplayFont,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 22.sp,
-                        color = LoomColors.TextPrimary,
-                    )
+        // The cloth: accent colour, woven mark, and the title dyed into it
+        item(key = "hero") {
+            Box(Modifier.fillMaxWidth().background(LoomColors.BrandPrimary)) {
+                WovenArt(
+                    res = R.drawable.woven_hero_m,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1.3f),
+                    threads = listOf(LoomColors.Thread),
+                )
+                Column(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.fillMaxWidth().aspectRatio(1.5f))
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 52.dp)) {
+                        Text(
+                            text = "Your mix,\n$firstName",
+                            fontFamily = LoomDisplayFont,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = if (firstName.length > 9) 48.sp else 64.sp,
+                            lineHeight = if (firstName.length > 9) 48.sp else 61.sp,
+                            letterSpacing = (-1.6).sp,
+                            color = LoomColors.OnAccent,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = homeSubtitle(state.mixes, state.recentTracks.firstOrNull()),
+                                fontFamily = LoomUiFont,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.5.sp,
+                                lineHeight = 20.sp,
+                                color = LoomColors.OnAccent,
+                                modifier = Modifier.weight(1f).padding(end = 14.dp),
+                            )
+                            HeroButton(Icons.Rounded.Shuffle, "Shuffle mix", 54.dp, LoomColors.OnAccent.copy(alpha = 0.14f), LoomColors.OnAccent, canPlayMix, onShuffleMix)
+                            Spacer(Modifier.width(10.dp))
+                            HeroButton(Icons.Rounded.PlayArrow, "Play mix", 72.dp, LoomColors.OnAccent, LoomColors.BrandPrimary, canPlayMix, onPlayMix)
+                        }
+                    }
                 }
                 LoomUserAvatar(
                     user = state.user,
-                    size = 40.dp,
+                    size = 46.dp,
                     modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, end = 16.dp)
+                        .border(3.dp, LoomColors.BgWhite, CircleShape)
                         .clip(CircleShape)
-                        .clickable { onOpenPage(AppPage.Settings) },
+                        .clickable(onClickLabel = "Settings") { onOpenPage(AppPage.Settings) },
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(30.dp)
+                        .background(LoomColors.BgWhite, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)),
                 )
             }
         }
 
-        // Woven hero: the title starts where the weave dissolves
-        item {
-            Box(Modifier.fillMaxWidth()) {
-                WovenArt(
-                    res = R.drawable.woven_hero_m,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1.3f),
-                    threads = listOf(LoomColors.BrandPrimary),
-                )
-                Column(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.fillMaxWidth().aspectRatio(1.65f))
-                    Column(Modifier.padding(horizontal = 18.dp)) {
-                        val firstName = displayName.substringBefore(' ')
-                        PageTitle("Your mix,\n", firstName, size = if (firstName.length > 9) 44.sp else 58.sp)
-                        Text(
-                            text = homeSubtitle(state.mixes, state.recentTracks.firstOrNull()),
-                            fontFamily = LoomUiFont,
-                            fontSize = 14.5.sp,
-                            lineHeight = 20.sp,
-                            color = LoomColors.TextSecondary,
-                            modifier = Modifier.padding(top = 10.dp).widthIn(max = 280.dp),
-                        )
-                        Row(
-                            modifier = Modifier.padding(top = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            LoomPrimaryButton(
-                                enabled = canPlayMix,
-                                onClick = onPlayMix,
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-                                modifier = Modifier.height(44.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = LoomColors.OnAccent, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Play mix", fontFamily = LoomUiFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = LoomColors.OnAccent)
-                                }
-                            }
-                            LoomIconButton(
-                                icon = Icons.Rounded.Shuffle,
-                                description = "Shuffle mix",
-                                enabled = canPlayMix,
-                                onClick = onShuffleMix,
-                            )
-                        }
-                    }
-                }
-            }
+        item(key = "own") {
+            OwnCollections(
+                likedCount = state.likedTracks.size,
+                savedCount = state.cachedTracks.size,
+                onOpenLiked = { onOpenPage(AppPage.LikedSongs) },
+                onOpenSaved = { onOpenPage(AppPage.CachedSongs) },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
         }
 
         val waiting = state.mixesLoading && state.mixes.isEmpty()
         if (waiting || state.mixes.isNotEmpty()) {
             item(key = "mixes") {
-                Column(Modifier.padding(top = 30.dp).animateItem()) {
-                    SectionHeading("Daily", "mixes", modifier = Modifier.padding(horizontal = 18.dp))
+                Column(Modifier.padding(top = 34.dp).animateItem()) {
+                    SectionHeading("Daily", "mixes", modifier = Modifier.padding(horizontal = 20.dp))
                     Spacer(Modifier.height(12.dp))
                     AnimatedContent(
                         targetState = waiting,
@@ -207,19 +193,19 @@ fun HomeScreen(
                             MixPlaceholders()
                         } else {
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 18.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(state.mixes, key = { it.number }) { mix ->
                                     ShelfCard(
                                         title = mix.name,
                                         subtitle = mix.blurb,
-                                        width = 158.dp,
+                                        width = 216.dp,
                                         onClick = { onOpenPage(AppPage.Mix(mix.number)) },
                                     ) {
                                         WovenArt(
                                             res = DAILY_MIX_ART[(mix.number - 1).mod(DAILY_MIX_ART.size)],
-                                            modifier = Modifier.size(158.dp).clip(RoundedCornerShape(10.dp)),
+                                            modifier = Modifier.size(216.dp).clip(RoundedCornerShape(26.dp)),
                                         )
                                     }
                                 }
@@ -230,85 +216,41 @@ fun HomeScreen(
             }
         }
 
-        // Your Playlists & Liked Songs Horizontal Carousel
-        item {
-            Column(Modifier.padding(top = 30.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SectionHeading("Your", "library")
-                    Text(
-                        text = "Open",
-                        fontFamily = LoomUiFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = LoomColors.AccentInk,
-                        modifier = Modifier.clickable { onOpenPage(AppPage.Library) },
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    item {
-                        Column(
+        if (state.playlists.isNotEmpty()) {
+            item(key = "playlists") {
+                Column(Modifier.padding(top = 34.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionHeading("Your", "playlists")
+                        Text(
+                            text = "See all",
+                            fontFamily = LoomUiFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = LoomColors.AccentInk,
                             modifier = Modifier
-                                .width(136.dp)
-                                .clickable { onOpenPage(AppPage.LikedSongs) },
-                        ) {
-                            LoomLikedArt(size = 136.dp, radius = 10.dp)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "Liked Songs",
-                                fontFamily = LoomUiFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                color = LoomColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${state.likedTracks.size} tracks",
-                                fontFamily = LoomUiFont,
-                                fontSize = 12.sp,
-                                color = LoomColors.TextMuted,
-                            )
-                        }
+                                .clip(CircleShape)
+                                .clickable { onOpenPage(AppPage.Library) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
                     }
-                    items(state.playlists, key = { it.id }) { pl ->
-                        Column(
-                            modifier = Modifier
-                                .width(136.dp)
-                                .clickable { onOpenPage(AppPage.Playlist(pl.id)) },
-                        ) {
-                            LoomPlaylistArt(
-                                playlist = pl,
-                                tileUrls = state.playlistCovers[pl.id].orEmpty(),
-                                size = 136.dp,
-                                radius = 10.dp,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = pl.name,
-                                fontFamily = LoomUiFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                color = LoomColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (pl.isPublic) "Public playlist" else "Private playlist",
-                                fontFamily = LoomUiFont,
-                                fontSize = 12.sp,
-                                color = LoomColors.TextMuted,
-                                maxLines = 1,
-                            )
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(state.playlists, key = { it.id }) { pl ->
+                            ShelfCard(
+                                title = pl.name,
+                                subtitle = if (pl.isPublic) "Public playlist" else "Private playlist",
+                                width = 150.dp,
+                                onClick = { onOpenPage(AppPage.Playlist(pl.id)) },
+                            ) {
+                                LoomPlaylistArt(pl, state.playlistCovers[pl.id].orEmpty(), size = 150.dp, radius = 24.dp)
+                            }
                         }
                     }
                 }
@@ -318,9 +260,9 @@ fun HomeScreen(
         // Quick Picks: columns of four, one swipe apart
         if (state.quickPicks.isNotEmpty()) {
             item(key = "picks") {
-                Column(Modifier.padding(top = 30.dp)) {
+                Column(Modifier.padding(top = 34.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -365,91 +307,64 @@ fun HomeScreen(
             }
         }
 
-        // Recently Played (Deduplicated Horizontal Cards)
         if (state.recentTracks.isNotEmpty()) {
-            item {
-                Column(Modifier.padding(top = 30.dp)) {
-                    SectionHeading("Recently", "played", modifier = Modifier.padding(horizontal = 18.dp))
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        items(state.recentTracks.take(12), key = { it.id }) { track ->
-                            Column(
-                                modifier = Modifier
-                                    .width(132.dp)
-                                    .clickable { onPlayTrack(track, state.recentTracks) },
-                            ) {
-                                Box {
-                                    LoomCoverImage(track.coverUrl, size = 132.dp, radius = 10.dp)
-                                }
-                                Spacer(Modifier.height(7.dp))
-                                Text(
-                                    text = track.title,
-                                    fontFamily = LoomUiFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp,
-                                    color = LoomColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = track.artistLine(),
-                                    fontFamily = LoomUiFont,
-                                    fontSize = 12.sp,
-                                    color = LoomColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
+            item(key = "recent") {
+                TrackShelf("Recently", "played", state.recentTracks.take(12), 124.dp) { onPlayTrack(it, state.recentTracks) }
             }
         }
 
-        // Picked For You Discovery Shelf
         if (moreForYou.isNotEmpty()) {
-            item {
-                Column(Modifier.padding(top = 30.dp)) {
-                    SectionHeading("More for", "you", modifier = Modifier.padding(horizontal = 18.dp))
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        items(moreForYou, key = { it.id }) { track ->
-                            Column(
-                                modifier = Modifier
-                                    .width(132.dp)
-                                    .clickable { onPlayTrack(track, state.recommendations) },
-                            ) {
-                                LoomCoverImage(track.coverUrl, size = 132.dp, radius = 10.dp)
-                                Spacer(Modifier.height(7.dp))
-                                Text(
-                                    text = track.title,
-                                    fontFamily = LoomUiFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp,
-                                    color = LoomColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = track.artistLine(),
-                                    fontFamily = LoomUiFont,
-                                    fontSize = 12.sp,
-                                    color = LoomColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
+            item(key = "more") {
+                TrackShelf("More for", "you", moreForYou, 172.dp) { onPlayTrack(it, state.recommendations) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackShelf(
+    lead: String,
+    accent: String,
+    tracks: List<ApiTrack>,
+    size: androidx.compose.ui.unit.Dp,
+    onPlay: (ApiTrack) -> Unit,
+) {
+    Column(Modifier.padding(top = 34.dp)) {
+        SectionHeading(lead, accent, modifier = Modifier.padding(horizontal = 20.dp))
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(tracks, key = { it.id }) { track ->
+                ShelfCard(track.title, track.artistLine(), size, { onPlay(track) }) {
+                    LoomCoverImage(track.coverUrl, size = size, radius = 22.dp)
                 }
             }
         }
+    }
+}
+
+/** Round button dyed into the hero. */
+@Composable
+private fun HeroButton(
+    icon: ImageVector,
+    description: String,
+    size: androidx.compose.ui.unit.Dp,
+    background: Color,
+    tint: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(background)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(size * 0.52f))
     }
 }
 
@@ -486,13 +401,13 @@ private fun MixPlaceholders() {
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState(), enabled = false)
-            .padding(horizontal = 18.dp)
+            .padding(horizontal = 16.dp)
             .graphicsLayer { alpha = breath },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         repeat(3) {
-            Column(Modifier.width(158.dp)) {
-                Box(Modifier.size(158.dp).background(LoomColors.BgSubtle, RoundedCornerShape(10.dp)))
+            Column(Modifier.width(216.dp)) {
+                Box(Modifier.size(216.dp).background(LoomColors.BgSubtle, RoundedCornerShape(26.dp)))
                 Box(Modifier.padding(top = 12.dp).size(112.dp, 11.dp).background(LoomColors.BgSubtle, CircleShape))
                 Box(Modifier.padding(top = 8.dp).size(76.dp, 11.dp).background(LoomColors.BgSubtle, CircleShape))
             }

@@ -82,6 +82,17 @@ class SessionStore(context: Context) {
         }
     }
 
+    /** What the app showed last, to open at once next time. */
+    fun loadHome(userId: String): HomeSnapshot? = read("home", userId)
+
+    fun saveHome(home: HomeSnapshot) = write("home", home.user.id, json.encodeToString(home))
+
+    fun loadLastUserId(): String? = prefs.getString(KEY_LAST_USER, null)
+
+    fun saveLastUserId(userId: String?) {
+        prefs.edit().putString(KEY_LAST_USER, userId).apply()
+    }
+
     fun loadTasteLog(userId: String): TasteLog = read("log", userId) ?: TasteLog()
 
     fun saveTasteLog(userId: String, log: TasteLog) = write("log", userId, json.encodeToString(log))
@@ -90,11 +101,16 @@ class SessionStore(context: Context) {
 
     fun saveDailyMusic(userId: String, daily: DailyMusic) = write("mixes", userId, json.encodeToString(daily))
 
+    fun loadMixing(userId: String): MixSettings = read("mixing", userId) ?: MixSettings()
+
+    fun saveMixing(userId: String, settings: MixSettings) = write("mixing", userId, json.encodeToString(settings))
+
     companion object {
         private const val KEY_TOKEN = "session_token"
         private const val KEY_YT_AUTH = "youtube_auth"
         private const val KEY_DARK_MODE = "appearance_dark_mode"
         private const val KEY_ACCENT_HEX = "appearance_accent_hex"
+        private const val KEY_LAST_USER = "last_user_id"
         private const val KEY_DEVICE_ID = "connect_device_id"
         const val DEFAULT_ACCENT_HEX = 0xFFEE7D52L
     }

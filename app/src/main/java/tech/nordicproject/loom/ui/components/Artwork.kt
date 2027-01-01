@@ -5,6 +5,10 @@ import android.graphics.drawable.BitmapDrawable
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,7 +57,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
+import coil.imageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -177,8 +181,8 @@ fun LoomUserAvatar(
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val initial = (user?.displayName?.firstOrNull()
-        ?: user?.username?.firstOrNull()
+    val initial = (user?.displayName?.firstOrNull(Char::isLetterOrDigit)
+        ?: user?.username?.firstOrNull(Char::isLetterOrDigit)
         ?: 'L').uppercaseChar().toString()
     val rawUrl = user?.avatarUrl?.takeIf { it.isNotBlank() }
 
@@ -287,7 +291,7 @@ fun rememberCoverPaletteOrNull(coverUrl: String?): ExtractedPalette? {
         if (coverUrl.isNullOrBlank()) return@LaunchedEffect
         val extracted = withContext(Dispatchers.IO) {
             runCatching {
-                val loader = ImageLoader(context)
+                val loader = context.imageLoader
                 val req = ImageRequest.Builder(context)
                     .data(coverUrl)
                     .allowHardware(false)
@@ -332,7 +336,7 @@ fun rememberCoverPaletteOrNull(coverUrl: String?): ExtractedPalette? {
 @Composable
 fun LoomPrimaryButton(
     modifier: Modifier = Modifier,
-    radius: Dp = 10.dp,
+    radius: Dp = 22.dp,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -350,7 +354,7 @@ fun LoomPrimaryButton(
     }
 }
 
-/** Square grey button holding a single icon. */
+/** Round grey button holding a single icon. */
 @Composable
 fun LoomIconButton(
     icon: ImageVector,
@@ -364,7 +368,7 @@ fun LoomIconButton(
     Box(
         modifier = modifier
             .size(44.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .background(background)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -426,7 +430,79 @@ fun ShelfCard(
     }
 }
 
-/** Woven band in the cover colours with the artwork ringed over it, for playlists and albums. */
+/** Cloth tile holding a woven picture and its name, for the collections Loom fills by itself. */
+@Composable
+fun ClothTile(
+    art: Int,
+    title: String,
+    subtitle: String,
+    cloth: Color,
+    ink: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(26.dp))
+            .background(cloth)
+            .clickable(onClick = onClick),
+    ) {
+        WovenArt(art, Modifier.fillMaxWidth().aspectRatio(1.12f))
+        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 11.dp, bottom = 14.dp)) {
+            Text(
+                text = title,
+                fontFamily = LoomDisplayFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 19.sp,
+                color = ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                fontFamily = LoomUiFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                color = ink.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Liked Songs next to the songs kept on the phone. */
+@Composable
+fun OwnCollections(
+    likedCount: Int,
+    savedCount: Int,
+    onOpenLiked: () -> Unit,
+    onOpenSaved: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ClothTile(
+            art = R.drawable.woven_liked,
+            title = "Liked Songs",
+            subtitle = "$likedCount track${if (likedCount == 1) "" else "s"}",
+            cloth = LoomColors.BrandPrimary,
+            ink = LoomColors.OnAccent,
+            onClick = onOpenLiked,
+            modifier = Modifier.weight(1f),
+        )
+        ClothTile(
+            art = R.drawable.woven_saved,
+            title = "Cached Songs",
+            subtitle = if (savedCount == 0) "Plays offline" else "$savedCount ready offline",
+            cloth = LoomColors.AccentDeep,
+            ink = LoomColors.Thread,
+            onClick = onOpenSaved,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** Full-width cloth in the cover colours with the artwork laid on it, then the title on the page. */
 @Composable
 fun WovenHeader(
     bandColors: List<Color>,
@@ -436,34 +512,44 @@ fun WovenHeader(
     topActions: @Composable RowScope.() -> Unit = {},
     details: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth()) {
-        WovenArt(R.drawable.woven_band, Modifier.fillMaxWidth().height(190.dp), threads = bandColors)
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(bottom = 54.dp)
+                    .clip(RoundedCornerShape(bottomStart = 34.dp, bottomEnd = 34.dp))
+                    .background(
+                        if (bandColors.size > 1) Brush.horizontalGradient(bandColors) else SolidColor(bandColors.first())
+                    ),
             ) {
-                LoomIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, background = LoomColors.BgWhite)
-                Spacer(Modifier.weight(1f))
-                topActions()
+                WovenArt(R.drawable.woven_weave, Modifier.fillMaxSize())
             }
-            Row(
-                modifier = Modifier.padding(top = 26.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
+            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LoomIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, background = LoomColors.BgWhite)
+                    Spacer(Modifier.weight(1f))
+                    topActions()
+                }
                 Box(
                     Modifier
-                        .shadow(18.dp, RoundedCornerShape(14.dp))
-                        .background(LoomColors.BgWhite, RoundedCornerShape(14.dp))
-                        .padding(4.dp),
+                        .padding(top = 10.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .shadow(26.dp, RoundedCornerShape(26.dp))
+                        .background(LoomColors.BgWhite, RoundedCornerShape(26.dp))
+                        .padding(5.dp),
                 ) {
                     artwork()
                 }
-                Column(Modifier.weight(1f).padding(start = 14.dp, bottom = 4.dp)) {
-                    PageTitle(title, "", size = if (title.length > 12) 26.sp else 36.sp)
-                    details()
-                }
             }
+        }
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
+            PageTitle(title, "", size = if (title.length > 22) 30.sp else 40.sp)
+            Spacer(Modifier.height(4.dp))
+            details()
         }
     }
 }

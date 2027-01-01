@@ -1,5 +1,21 @@
 package tech.nordicproject.loom.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import kotlin.math.abs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -44,10 +60,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,163 +88,149 @@ import tech.nordicproject.loom.ui.theme.LoomColors
 import tech.nordicproject.loom.ui.theme.LoomDisplayFont
 import tech.nordicproject.loom.ui.theme.LoomUiFont
 
+/** Now playing, in the colours of its cover. Swipe sideways to change song, up to open the player. */
 @Composable
 fun FloatingMiniPlayer(
     track: ApiTrack,
     isPlaying: Boolean,
     audioLoading: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    hasActiveFx: Boolean,
+    isLiked: Boolean,
+    progress: () -> Float,
     remoteDeviceName: String?,
-    hasOtherDevices: Boolean,
     onOpenNowPlaying: () -> Unit,
+    onToggleLike: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    onPrev: () -> Unit,
     onOpenConnect: () -> Unit,
-    onOpenStudioTools: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    Surface(
+    val palette = rememberCoverPalette(track.coverUrl)
+    val cloth by animateColorAsState(
+        lerp(palette.baseColor, palette.accents.first(), 0.26f).let { if (it.luminance() > 0.12f) lerp(it, Color.Black, 0.4f) else it },
+        tween(500),
+        label = "mini-cloth",
+    )
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .shadow(14.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x28111114), spotColor = Color(0x28111114)),
-        shape = RoundedCornerShape(14.dp),
-        color = if (LoomColors.IsDark) LoomColors.BgAlabaster else LoomColors.BgWhite,
+            .padding(horizontal = 12.dp)
+            .shadow(18.dp, RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(26.dp))
+            .background(cloth)
+            .swipes(onLeft = onNext, onRight = onPrev, onUp = onOpenNowPlaying)
+            .clickable(onClick = onOpenNowPlaying),
     ) {
-        Column(modifier = Modifier.clickable(onClick = onOpenNowPlaying)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LoomCoverImage(track.coverUrl, size = 46.dp, radius = 8.dp)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        fontFamily = LoomUiFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        color = LoomColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = track.artistLine(),
-                        fontFamily = LoomUiFont,
-                        fontSize = 12.sp,
-                        color = LoomColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = onOpenConnect, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Devices,
-                        contentDescription = "Connect to a device",
-                        tint = when {
-                            remoteDeviceName != null -> LoomColors.BrandPrimary
-                            hasOtherDevices -> LoomColors.Success
-                            else -> LoomColors.TextSecondary
-                        },
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                IconButton(onClick = onOpenStudioTools, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Studio Tools",
-                        tint = if (hasActiveFx) LoomColors.BrandPrimary else LoomColors.TextSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(LoomColors.BrandPrimary)
-                        .clickable(onClick = onTogglePlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (audioLoading) {
-                        CircularProgressIndicator(
-                            color = LoomColors.OnAccent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play or Pause",
-                            tint = LoomColors.OnAccent,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        tint = LoomColors.TextPrimary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-            LoomThread(
-                fraction = progress,
-                moving = isPlaying && !audioLoading,
-                amplitude = if (isPlaying && !audioLoading) 3.dp else 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 5.dp)
-                    .height(10.dp),
-            )
-            if (remoteDeviceName != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(LoomColors.BrandPrimary)
-                        .clickable(onClick = onOpenConnect)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Devices,
-                            contentDescription = null,
-                            tint = LoomColors.OnAccent,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 9.dp, end = 8.dp, top = 9.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LoomCoverImage(track.coverUrl, size = 50.dp, radius = 17.dp)
+            Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
+                Text(
+                    text = track.title,
+                    fontFamily = LoomUiFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (remoteDeviceName != null) {
+                    Row(
+                        modifier = Modifier.clickable(onClick = onOpenConnect),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Devices, null, tint = LoomColors.BrandPeach, modifier = Modifier.size(13.dp))
                         Text(
-                            text = "Listening on $remoteDeviceName",
+                            text = " On $remoteDeviceName",
                             fontFamily = LoomUiFont,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp,
-                            color = LoomColors.OnAccent,
+                            fontSize = 12.5.sp,
+                            color = LoomColors.BrandPeach,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                } else {
                     Text(
-                        text = "Switch",
+                        text = track.artistLine(),
                         fontFamily = LoomUiFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        color = LoomColors.OnAccent.copy(alpha = 0.9f),
+                        fontSize = 13.sp,
+                        color = Color.White.copy(alpha = 0.74f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+            IconButton(onClick = onToggleLike, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                    tint = if (isLiked) LoomColors.BrandPrimary else Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(23.dp),
+                )
+            }
+            IconButton(onClick = onTogglePlay, modifier = Modifier.size(44.dp)) {
+                if (audioLoading) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
         }
+        LoomThread(
+            fraction = progress(),
+            moving = isPlaying && !audioLoading,
+            amplitude = if (isPlaying && !audioLoading) 2.5.dp else 0.dp,
+            color = Color.White,
+            restColor = Color.White.copy(alpha = 0.22f),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 7.dp).height(9.dp),
+        )
     }
 }
 
+/** Calls one of the actions when a finger has clearly moved one way. */
+fun Modifier.swipes(
+    onLeft: () -> Unit = {},
+    onRight: () -> Unit = {},
+    onUp: () -> Unit = {},
+    onDown: () -> Unit = {},
+): Modifier = composed {
+    val left by rememberUpdatedState(onLeft)
+    val right by rememberUpdatedState(onRight)
+    val up by rememberUpdatedState(onUp)
+    val down by rememberUpdatedState(onDown)
+    pointerInput(Unit) {
+        var moved = Offset.Zero
+        detectDragGestures(
+            onDragStart = { moved = Offset.Zero },
+            onDragEnd = {
+                val far = 48.dp.toPx()
+                when {
+                    abs(moved.x) > abs(moved.y) && moved.x < -far -> left()
+                    abs(moved.x) > abs(moved.y) && moved.x > far -> right()
+                    abs(moved.y) > abs(moved.x) && moved.y < -far -> up()
+                    abs(moved.y) > abs(moved.x) && moved.y > far -> down()
+                }
+            },
+            onDrag = { change, by ->
+                change.consume()
+                moved += by
+            },
+        )
+    }
+}
+
+/** Floating pill: the current page is the only one that spells its name. */
 @Composable
 fun LoomBottomNavBar(
     currentPage: AppPage,
@@ -243,50 +243,53 @@ fun LoomBottomNavBar(
         Triple(AppPage.Library, "Library", Icons.Rounded.LibraryMusic to Icons.Outlined.LibraryMusic),
         Triple(AppPage.Wrapped, "Wrapped", Icons.Rounded.AutoAwesome to Icons.Outlined.AutoAwesome),
     )
-
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(LoomColors.BgWhite),
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .shadow(18.dp, CircleShape)
+            .clip(CircleShape)
+            .background(if (LoomColors.IsDark) LoomColors.BgSubtle else LoomColors.BgWhite)
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        HorizontalDivider(color = LoomColors.BorderSubtle)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.forEach { (page, label, icons) ->
-                val active = when (page) {
-                    AppPage.Home -> currentPage is AppPage.Home || currentPage is AppPage.Mix
-                    AppPage.Search -> currentPage is AppPage.Search || currentPage is AppPage.Artist || currentPage is AppPage.Album || currentPage is AppPage.ExternalPlaylist
-                    AppPage.Library -> currentPage is AppPage.Library || currentPage is AppPage.LikedSongs || currentPage is AppPage.Playlist || currentPage is AppPage.Import
-                    AppPage.Wrapped -> currentPage is AppPage.Wrapped
-                    else -> false
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelect(page) }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        imageVector = if (active) icons.first else icons.second,
-                        contentDescription = label,
-                        tint = if (active) LoomColors.AccentInk else LoomColors.TextMuted,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.height(2.dp))
+        items.forEach { (page, label, icons) ->
+            val active = when (page) {
+                AppPage.Home -> currentPage is AppPage.Home || currentPage is AppPage.Mix
+                AppPage.Search -> currentPage is AppPage.Search || currentPage is AppPage.Artist ||
+                    currentPage is AppPage.Album || currentPage is AppPage.ExternalPlaylist
+                AppPage.Library -> currentPage is AppPage.Library || currentPage is AppPage.LikedSongs ||
+                    currentPage is AppPage.CachedSongs || currentPage is AppPage.Playlist || currentPage is AppPage.Import
+                AppPage.Wrapped -> currentPage is AppPage.Wrapped
+                else -> false
+            }
+            val cloth by animateColorAsState(if (active) LoomColors.BrandPrimary else LoomColors.BrandPrimary.copy(alpha = 0f), label = "tab")
+            Row(
+                modifier = Modifier
+                    .height(50.dp)
+                    .clip(CircleShape)
+                    .background(cloth)
+                    .selectable(selected = active, role = Role.Tab) { onSelect(page) }
+                    .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 500f))
+                    .padding(horizontal = if (active) 20.dp else 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = if (active) icons.first else icons.second,
+                    contentDescription = if (active) null else label,
+                    tint = if (active) LoomColors.OnAccent else LoomColors.TextSecondary,
+                    modifier = Modifier.size(26.dp),
+                )
+                if (active) {
                     Text(
                         text = label,
                         fontFamily = LoomUiFont,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 11.sp,
-                        color = if (active) LoomColors.AccentInk else LoomColors.TextMuted,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = LoomColors.OnAccent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp),
                     )
                 }
             }

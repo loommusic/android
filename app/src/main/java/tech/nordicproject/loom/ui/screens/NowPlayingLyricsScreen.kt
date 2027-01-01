@@ -1,11 +1,31 @@
 package tech.nordicproject.loom.ui.screens
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.min
+import coil.compose.AsyncImage
+import tech.nordicproject.loom.R
+import tech.nordicproject.loom.data.largeCoverUrl
+import tech.nordicproject.loom.ui.components.WovenArt
+import tech.nordicproject.loom.ui.components.swipes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,7 +37,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +51,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
@@ -60,7 +80,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,7 +97,6 @@ import tech.nordicproject.loom.data.ApiLyricLine
 import tech.nordicproject.loom.data.formatMs
 import tech.nordicproject.loom.state.LoomUiState
 import tech.nordicproject.loom.ui.components.ExtractedPalette
-import tech.nordicproject.loom.ui.components.LoomCoverImage
 import tech.nordicproject.loom.ui.components.LoomThread
 import tech.nordicproject.loom.ui.components.rememberCoverPalette
 import tech.nordicproject.loom.ui.theme.LoomColors
@@ -103,13 +121,17 @@ fun NowPlayingLyricsScreen(
     onOpenConnect: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenStudioTools: () -> Unit,
+    onMore: () -> Unit,
+    onAddToPlaylist: () -> Unit,
 ) {
     val track = state.currentTrack ?: return
     val palette = rememberCoverPalette(track.coverUrl)
     val isLiked = track.id in state.likedIds
 
     var animTime by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    // Still while paused: no frames spent on a picture nobody hears.
+    LaunchedEffect(state.isPlaying) {
+        if (!state.isPlaying) return@LaunchedEffect
         var last = 0L
         while (true) {
             withFrameNanos { now ->
@@ -122,159 +144,86 @@ fun NowPlayingLyricsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1: Living 120fps Fluid Album-Art Aurora Mesh
         FluidAuroraBackdrop(palette = palette, timeSec = animTime, modifier = Modifier.fillMaxSize())
 
-        // Layer 2: Foreground Player & Classic Lyrics Stage (NO Visual Lyrics switcher here!)
+        // The cover fills the top of the screen and dissolves into its own colours.
+        AnimatedVisibility(visible = !state.nowPlayingShowLyrics, enter = fadeIn(), exit = fadeOut()) {
+            CoverStage(
+                url = track.coverUrl,
+                modifier = Modifier.swipes(onLeft = onNext, onRight = onPrev, onDown = onClose),
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 10.dp),
+                .padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
-            // Top bar: Back pill + cleanly separated Lyrics & Studio Tools buttons (ZERO overlap!)
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .clickable(onClick = onClose)
-                        .padding(horizontal = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, "Back", tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Back", fontFamily = LoomUiFont, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = Color.White)
-                }
+                GlassButton(Icons.Rounded.KeyboardArrowDown, "Close player", onClick = onClose)
+                GlassButton(Icons.Rounded.MoreHoriz, "More actions", onClick = onMore)
+            }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (state.nowPlayingShowLyrics) LoomColors.BrandPrimary
-                                else Color.White.copy(alpha = 0.14f)
-                            )
-                            .clickable { onToggleShowLyrics(!state.nowPlayingShowLyrics) },
-                        contentAlignment = Alignment.Center,
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (state.nowPlayingShowLyrics) {
+                    ClassicLyricsPane(
+                        state = state,
+                        onSeek = onSeek,
+                        modifier = Modifier.fillMaxSize().padding(top = 10.dp),
+                    )
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = track.title,
+                        fontFamily = LoomDisplayFont,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = if (track.title.length > 18) 28.sp else 38.sp,
+                        lineHeight = if (track.title.length > 18) 31.sp else 40.sp,
+                        letterSpacing = (-0.8).sp,
+                        color = Color.White,
+                        maxLines = if (state.nowPlayingShowLyrics) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Lyrics, "Lyrics", tint = Color.White, modifier = Modifier.size(19.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (state.fx.hasAnyActiveFx) LoomColors.BrandPrimary
-                                else Color.White.copy(alpha = 0.14f)
+                        track.artists.ifEmpty { listOf("Unknown artist") }.forEachIndexed { idx, name ->
+                            Text(
+                                text = if (idx > 0) ", $name" else name,
+                                fontFamily = LoomUiFont,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 17.sp,
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                modifier = Modifier.clickable(enabled = track.artists.isNotEmpty()) { onArtistClick(name) },
                             )
-                            .clickable(onClick = onOpenStudioTools),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Tune, "Studio Tools", tint = Color.White, modifier = Modifier.size(19.dp))
+                        }
                     }
+                }
+                IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(50.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", tint = Color.White, modifier = Modifier.size(32.dp))
+                }
+                IconButton(onClick = onToggleLike, modifier = Modifier.size(50.dp)) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                        tint = if (isLiked) LoomColors.BrandPrimary else Color.White,
+                        modifier = Modifier.size(32.dp),
+                    )
                 }
             }
 
             Spacer(Modifier.height(14.dp))
-
-            // Main Stage: Artwork OR Classic Synced Lyrics
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                AnimatedContent(
-                    targetState = state.nowPlayingShowLyrics,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "now-playing-stage",
-                ) { showLyrics ->
-                    if (!showLyrics) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            LoomCoverImage(
-                                url = track.coverUrl,
-                                size = 300.dp,
-                                radius = 12.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth(0.86f)
-                                    .aspectRatio(1f)
-                                    .shadow(28.dp, RoundedCornerShape(12.dp)),
-                            )
-                            Spacer(Modifier.height(26.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        fontFamily = LoomDisplayFont,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 28.sp,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    val artistList = track.artists.ifEmpty { listOf("Unknown artist") }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        artistList.forEachIndexed { idx, artName ->
-                                            if (idx > 0) {
-                                                Text(
-                                                    text = ", ",
-                                                    fontFamily = LoomUiFont,
-                                                    fontSize = 15.sp,
-                                                    color = Color.White.copy(alpha = 0.72f),
-                                                )
-                                            }
-                                            Text(
-                                                text = artName,
-                                                fontFamily = LoomUiFont,
-                                                fontSize = 15.sp,
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.clickable(enabled = artName != "Unknown artist") {
-                                                    onArtistClick(artName)
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                                IconButton(onClick = onToggleLike) {
-                                    Icon(
-                                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                        contentDescription = "Like",
-                                        tint = if (isLiked) LoomColors.BrandPrimary else Color.White.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(26.dp),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        ClassicLyricsPane(
-                            state = state,
-                            onSeek = onSeek,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
 
             // Seek bar: the thread
             val dur = state.durationMs.coerceAtLeast(1L)
@@ -338,26 +287,18 @@ fun NowPlayingLyricsScreen(
 
             Spacer(Modifier.height(6.dp))
 
-            // Transport Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onToggleShuffle) {
-                    Icon(
-                        Icons.Rounded.Shuffle,
-                        "Shuffle",
-                        tint = if (state.shuffle) LoomColors.BrandPrimary else Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                IconButton(onClick = onPrev) {
-                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(34.dp))
+                ToggleButton(Icons.Rounded.Shuffle, "Shuffle", state.shuffle, onToggleShuffle)
+                IconButton(onClick = onPrev, modifier = Modifier.size(60.dp)) {
+                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(46.dp))
                 }
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(84.dp)
                         .clip(CircleShape)
                         .background(Color.White)
                         .clickable(onClick = onTogglePlay),
@@ -366,88 +307,127 @@ fun NowPlayingLyricsScreen(
                     if (state.audioLoading) {
                         CircularProgressIndicator(
                             color = Color(0xFF111114),
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(34.dp),
                         )
                     } else {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play/Pause",
+                            contentDescription = if (state.isPlaying) "Pause" else "Play",
                             tint = Color(0xFF111114),
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(50.dp),
                         )
                     }
                 }
-                IconButton(onClick = onNext) {
-                    Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(34.dp))
+                IconButton(onClick = onNext, modifier = Modifier.size(60.dp)) {
+                    Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(46.dp))
                 }
-                IconButton(onClick = onToggleRepeat) {
-                    Icon(
-                        Icons.Rounded.Repeat,
-                        "Repeat",
-                        tint = if (state.repeat) LoomColors.BrandPrimary else Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                ToggleButton(Icons.Rounded.Repeat, "Repeat", state.repeat, onToggleRepeat)
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Bottom utility row: Studio Tools • Connect Devices • Queue
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color.White.copy(alpha = 0.13f))
+                    .padding(5.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable(onClick = onOpenStudioTools)
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Tune, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                }
-                val remoteName = state.remoteTargetDeviceName
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (remoteName != null) LoomColors.BrandPrimary
-                            else Color.White.copy(alpha = 0.12f)
-                        )
-                        .clickable(onClick = onOpenConnect)
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Devices, "Connect", tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = remoteName?.substringBefore(" •") ?: "Devices",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable(onClick = onOpenQueue)
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Queue (${state.queue.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                }
+                PlayerTab(Icons.Rounded.Lyrics, "Lyrics", state.nowPlayingShowLyrics) { onToggleShowLyrics(!state.nowPlayingShowLyrics) }
+                PlayerTab(Icons.Rounded.Tune, "Tools", state.fx.hasAnyActiveFx || state.hasActiveSleepTimer, onOpenStudioTools)
+                PlayerTab(
+                    Icons.Rounded.Devices,
+                    state.remoteTargetDeviceName?.substringBefore(" •") ?: "Devices",
+                    state.remoteTargetDeviceName != null,
+                    onOpenConnect,
+                )
+                PlayerTab(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", false, onOpenQueue)
             }
         }
+    }
+}
+
+/** The cover from edge to edge, fading out at the bottom. */
+@Composable
+private fun CoverStage(url: String?, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Reaches the title on tall screens, leaves room for the controls on short ones.
+        val reach = min(maxWidth * 1.28f, LocalConfiguration.current.screenHeightDp.dp * 0.57f)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(reach)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.verticalGradient(0.58f to Color.Black, 0.82f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+        ) {
+            WovenArt(R.drawable.woven_weave, Modifier.fillMaxSize())
+            Crossfade(url, animationSpec = tween(450), label = "cover") { cover ->
+                // The small version is already on screen elsewhere: it shows while the large one loads.
+                AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                AsyncImage(largeCoverUrl(cover), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            // Keeps the two top buttons and the clock readable on light covers.
+            Box(Modifier.fillMaxWidth().height(130.dp).background(Brush.verticalGradient(listOf(Color(0x73000000), Color.Transparent))))
+        }
+    }
+}
+
+@Composable
+private fun GlassButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.30f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = Color.White, modifier = Modifier.size(26.dp))
+    }
+}
+
+/** On or off without relying on colour alone: a dot sits under the active one. */
+@Composable
+private fun ToggleButton(icon: ImageVector, description: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(50.dp).clip(CircleShape).toggleable(value = on, role = Role.Switch) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = if (on) LoomColors.BrandPrimary else Color.White.copy(alpha = 0.78f), modifier = Modifier.size(26.dp))
+        if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(5.dp).background(LoomColors.BrandPrimary, CircleShape))
+    }
+}
+
+@Composable
+private fun RowScope.PlayerTab(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+    val ink = if (active) Color(0xFF111114) else Color.White
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(21.dp))
+            .background(if (active) Color.White else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(23.dp))
+        Text(
+            text = label,
+            fontFamily = LoomUiFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }
 

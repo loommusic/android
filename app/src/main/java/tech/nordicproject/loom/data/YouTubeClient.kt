@@ -2,7 +2,9 @@ package tech.nordicproject.loom.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -692,6 +694,8 @@ class YouTubeClient(
                 var isPartial = false
 
                 while (offset < totalLen) {
+                    // The song was skipped: stop downloading it.
+                    currentCoroutineContext().ensureActive()
                     val end = minOf(offset + chunkSize - 1, totalLen - 1)
                     val rangeHdr = "bytes=$offset-$end"
                     var chunk: ByteArray? = null

@@ -3,7 +3,9 @@ package tech.nordicproject.loom.state
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.PowerManager
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,11 +15,17 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -34,7 +42,10 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import tech.nordicproject.loom.BuildConfig
 import tech.nordicproject.loom.LoomApp
+import tech.nordicproject.loom.audio.EARS
 import tech.nordicproject.loom.audio.EqPreset
+import tech.nordicproject.loom.audio.MixChoice
+import tech.nordicproject.loom.audio.MixStyle
 import tech.nordicproject.loom.data.*
 import java.io.BufferedReader
 import java.io.File
@@ -50,6 +61,7 @@ sealed class AppPage {
     data object Wrapped : AppPage()
     data object Settings : AppPage()
     data object LikedSongs : AppPage()
+    data object CachedSongs : AppPage()
     data class Mix(val number: Int) : AppPage()
     data class Playlist(val playlistId: String) : AppPage()
     data object Import : AppPage()
@@ -86,6 +98,23 @@ data class ToastMessage(
     val id: Long = System.nanoTime(),
 )
 
+/** The transition being edited, between two songs of a mixed list. */
+data class MixEditor(
+    val source: String,
+    val from: ApiTrack,
+    val to: ApiTrack,
+    val error: String? = null,
+)
+
+/** A list being sorted, and the songs that have to be listened to first. */
+data class MixSorting(val source: String, val heard: Int = 0, val toHear: Int = 0)
+
+/** Order of a list before it was sorted. */
+data class SortUndo(val source: String, val keys: List<String>)
+
+/** What the server has, and what it should have. */
+private class OrderSave(var saved: List<String>, var wanted: List<String>)
+
 data class LoomUiState(
     // App lifecycle
     val splashActive: Boolean = true,
@@ -110,6 +139,14 @@ data class LoomUiState(
     val mixes: List<DailyMix> = emptyList(),
     val mixesLoading: Boolean = false,
     val quickPicks: List<QuickPick> = emptyList(),
+
+    // Songs kept on the phone
+    val cachedTracks: List<ApiTrack> = emptyList(),
+    val cacheBytes: Long = 0L,
+    /** Part of [cacheBytes] taken by songs saved ahead and not played yet. */
+    val cacheAheadBytes: Long = 0L,
+    val cacheLimitBytes: Long = AudioCache.DEFAULT_LIMIT,
+    val saveAhead: Boolean = true,
 
     // Active Playlist detail
     val activePlaylist: ApiPlaylist? = null,
@@ -177,6 +214,17 @@ data class LoomUiState(
     val shuffle: Boolean = false,
     val repeat: Boolean = false,
 
+    // Mixed playlists
+    val mixSettings: MixSettings = MixSettings(),
+    /** Where the queue comes from: "liked", the id of a playlist, or nothing that can be mixed. */
+    val mixSource: String? = null,
+    /** Next song, once its transition is ready. */
+    val mixReadyId: String? = null,
+    val heardSongs: Map<String, HeardSong> = emptyMap(),
+    val mixEditor: MixEditor? = null,
+    val mixSorting: MixSorting? = null,
+    val sortUndo: SortUndo? = null,
+
     // Lyrics & Visual Lyrics (Completely Separate!)
     val nowPlayingOpen: Boolean = false,
     val nowPlayingShowLyrics: Boolean = false,
@@ -226,6 +274,9 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     private val yt = app.ytClient
     private val store = app.sessionStore
     private val audio = app.audioController
+    private val loader = app.trackLoader
+    private val cache = loader.cache
+    private val mixer = app.songMixer
 
     private val myDeviceId: String = store.loadOrCreateDeviceId()
 
@@ -235,6 +286,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             darkMode = store.loadDarkMode(),
             accentHex = store.loadAccentHex(),
             myDeviceId = myDeviceId,
+            cacheLimitBytes = cache.limitBytes,
+            saveAhead = cache.saveAhead,
         )
     )
     val state: StateFlow<LoomUiState> = _state.asStateFlow()
@@ -243,10 +296,26 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
-    private val videoIdCache = mutableMapOf<String, String>()
     private val resolvedArtistsCache = mutableMapOf<String, List<String>>()
     private var playRequestId = 0L
     private var playJob: Job? = null
+    private var failedInARow = 0
+    private var retriedId: String? = null
+    private var unavailableId: String? = null
+    private var plannedNext: ApiTrack? = null
+    private var plannedAfter: String? = null
+    private var plannedShuffle = false
+    private var plannedQueue: List<ApiTrack> = emptyList()
+    /** Raised when the next song has to be given to the player again. */
+    private val nextLost = MutableStateFlow(0)
+    private var hearJob: Job? = null
+    private var sortJob: Job? = null
+    /** Orders on their way to the server, by playlist. */
+    private val orderSaves = HashMap<String, OrderSave>()
+    private var editorJob: Job? = null
+    private var trackForNewPlaylist: ApiTrack? = null
+    private var saveAheadJob: Job? = null
+    private var uiVisible = false
     private var lyricsRequestId = 0L
     private var pendingVisualMode: VisualLyricsMode? = null
     private var pendingSeekAfterLoadMs: Long? = null
@@ -256,6 +325,11 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     private var connectClient: LoomConnectClient? = null
     private var connectCollectJob: Job? = null
     private var lastConnectSyncMs: Long = 0L
+
+    private companion object {
+        const val SAVE_AHEAD_COUNT = 24
+        const val HEAR_BEFORE_MS = 14_000L
+    }
 
     // Mixes, quick picks and what they learn from
     private var tasteUserId = ""
@@ -273,6 +347,9 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         audio.onTrackEnded = { handleTrackEnded() }
+        audio.onAdvanced = { handleAdvanced(it) }
+        audio.onNextLost = { nextLost.update { it + 1 } }
+        audio.onPlaybackError = { handlePlaybackError(it) }
         audio.onExternalNext = { playNext() }
         audio.onExternalPrev = { playPrev() }
 
@@ -288,18 +365,42 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        viewModelScope.launch {
+            cache.tracks.collect { songs ->
+                val ahead = songs.filter { !it.played }.sumOf { it.bytes }
+                _state.update { it.copy(cachedTracks = songs.map { s -> s.track }, cacheBytes = songs.sumOf { s -> s.bytes }, cacheAheadBytes = ahead) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) { cache.load() }
+        viewModelScope.launch { mixer.heard.collect { songs -> _state.update { it.copy(heardSongs = songs) } } }
+        viewModelScope.launch {
+            combine(_state, nextLost) { st, lost ->
+                NextKey(
+                    queue = st.queue,
+                    currentId = st.currentTrack?.id,
+                    shuffle = st.shuffle,
+                    stopAfter = st.repeat || st.sleepEndOfTrack || st.remoteTargetDeviceId != null,
+                    loading = st.audioLoading,
+                    mixSource = st.mixSource?.takeIf { st.mixSettings.source(it).on },
+                    mixSettings = st.mixSettings,
+                    lost = lost,
+                )
+            }.distinctUntilChanged().collectLatest { planNext(it) }
+        }
+
         // Smooth 60fps position ticker (16ms when lyrics/visual open, 120ms otherwise)
         viewModelScope.launch {
             var lastTickMs = System.currentTimeMillis()
             while (isActive) {
                 val st = _state.value
-                val fast = st.nowPlayingOpen || st.visualOpen
+                val fast = uiVisible && (st.nowPlayingOpen || st.visualOpen)
                 val tickMs = System.currentTimeMillis()
                 // A long gap means the phone was asleep, not that music played.
                 countListening((tickMs - lastTickMs).coerceIn(0L, 2_000L))
+                val previousTickMs = lastTickMs
                 lastTickMs = tickMs
                 if (st.isPlaying && st.remoteTargetDeviceId != null) {
-                    val step = if (fast) 16L else 120L
+                    val step = (tickMs - previousTickMs).coerceIn(0L, 1_000L)
                     val nextPos = (st.positionMs + step).let { p ->
                         if (st.durationMs > 0L) p.coerceAtMost(st.durationMs) else p
                     }
@@ -347,12 +448,22 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                delay(if (fast) 16L else 120L)
+                delay(
+                    when {
+                        fast && st.isPlaying -> 16L
+                        uiVisible -> 120L
+                        // Screen off: only the sleep timer and listening time still matter.
+                        else -> 500L
+                    }
+                )
             }
         }
 
         restoreSessionOnStartup()
-        checkForUpdates(manual = false)
+        viewModelScope.launch {
+            delay(5_000L)
+            checkForUpdates(manual = false)
+        }
     }
 
     // ─── Startup & Auth ─────────────────────────────────────────────────────
@@ -364,24 +475,74 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(splashActive = true, splashStatus = "Restoring your session...") }
-            api.fetchMe(savedToken).fold(
-                onSuccess = { user ->
-                    _state.update {
-                        it.copy(
-                            token = savedToken,
-                            user = user,
-                            splashStatus = "Loading your library...",
-                        )
-                    }
+            // Opens on what was there last time, then refreshes: no waiting for the network.
+            val home = withContext(Dispatchers.IO) { store.loadLastUserId()?.let(store::loadHome) }
+            if (home != null) {
+                _state.update {
+                    it.copy(
+                        token = savedToken,
+                        user = home.user,
+                        playlists = home.playlists,
+                        playlistCovers = home.playlistCovers,
+                        likedTracks = home.likedTracks,
+                        likedIds = home.likedTracks.mapTo(mutableSetOf()) { t -> t.id },
+                        recentTracks = home.recentTracks,
+                        recommendations = home.recommendations,
+                        currentTrack = home.currentTrack,
+                        queue = home.queue,
+                        mixSource = home.mixSource,
+                        positionMs = home.positionMs,
+                        durationMs = home.currentTrack?.durationMs ?: 0L,
+                        splashActive = false,
+                    )
+                }
+                playHistory = home.recentTracks
+                loadTaste()
+            }
+            var wait = 2_000L
+            while (true) {
+                val me = api.fetchMe(savedToken)
+                val user = me.getOrNull()
+                if (user != null) {
+                    _state.update { it.copy(token = savedToken, user = user, splashStatus = "Loading your library...") }
                     hydrateInitialData(savedToken, revealAfter = true)
-                },
-                onFailure = {
+                    return@launch
+                }
+                val refused = (me.exceptionOrNull() as? ApiException)?.code
+                if (refused == 401 || refused == 403) {
                     store.clearToken()
+                    store.saveLastUserId(null)
+                    audio.stop()
                     _state.update { it.copy(splashActive = false, token = null, user = null) }
-                },
-            )
+                    return@launch
+                }
+                // Offline, or server down: the session is still good, so keep trying.
+                _state.update { it.copy(splashStatus = "No connection. Trying again...") }
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(30_000L)
+                while (!uiVisible) delay(1_000L)
+            }
         }
+    }
+
+    private fun saveHome() {
+        val st = _state.value
+        val user = st.user ?: return
+        if (st.token == null || st.splashActive) return
+        store.saveLastUserId(user.id)
+        val home = HomeSnapshot(
+            user = user,
+            playlists = st.playlists,
+            playlistCovers = st.playlistCovers,
+            likedTracks = st.likedTracks,
+            recentTracks = st.recentTracks,
+            recommendations = st.recommendations,
+            currentTrack = st.currentTrack,
+            queue = st.queue.take(200),
+            mixSource = st.mixSource,
+            positionMs = if (st.remoteTargetDeviceId == null) st.positionMs else 0L,
+        )
+        viewModelScope.launch(Dispatchers.IO) { store.saveHome(home) }
     }
 
     fun loginWithPassword(identifier: String, password: String) {
@@ -536,8 +697,11 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         playRequestId++
         stopConnectClient()
         audio.stop()
+        saveAheadJob?.cancel()
         resetTaste()
+        store.saveLastUserId(null)
         viewModelScope.launch {
+            withContext(Dispatchers.IO) { cache.clear() }
             if (tok != null) api.logoutRemote(tok) else store.clearToken()
             _state.value = LoomUiState(
                 splashActive = false,
@@ -545,6 +709,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                 darkMode = store.loadDarkMode(),
                 accentHex = store.loadAccentHex(),
                 myDeviceId = myDeviceId,
+                cacheLimitBytes = cache.limitBytes,
+                saveAhead = cache.saveAhead,
             )
         }
     }
@@ -992,23 +1158,23 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             coroutineScope {
-                val plDef = async { api.fetchPlaylists(token).getOrDefault(emptyList()) }
-                val likesDef = async { api.fetchLikes(token).getOrDefault(emptyList()) }
-                val histDef = async { api.fetchHistory(token).getOrDefault(emptyList()) }
-                val recDef = async { api.fetchRecommendations(token).getOrDefault(emptyList()) }
+                val plDef = async { api.fetchPlaylists(token).getOrNull() }
+                val likesDef = async { api.fetchLikes(token).getOrNull() }
+                val histDef = async { api.fetchHistory(token).getOrNull() }
+                val recDef = async { api.fetchRecommendations(token).getOrNull() }
                 val accDef = async { api.fetchOAuthAccounts(token).getOrDefault(emptyList()) }
                 val devDef = async { api.fetchConnectDevices(token).getOrDefault(emptyList()) }
 
-                val playlists = plDef.await()
+                val playlists = plDef.await() ?: _state.value.playlists
                 val rawLikes = likesDef.await()
-                playHistory = histDef.await()
-                val recent = dedupTracks(playHistory).take(20)
-                var recs = dedupTracks(recDef.await())
+                playHistory = histDef.await() ?: playHistory
+                val recent = dedupTracks(listOfNotNull(_state.value.currentTrack?.takeIf { _state.value.isPlaying }) + playHistory).take(20)
+                var recs = dedupTracks(recDef.await() ?: _state.value.recommendations)
                 val accounts = accDef.await()
                 val devices = devDef.await()
 
-                val likedIds = rawLikes.map { it.targetId }.toSet()
-                val likedTracks = rawLikes.map { like ->
+                val likedIds = rawLikes?.map { it.targetId }?.toSet() ?: _state.value.likedIds
+                val likedTracks = rawLikes?.map { like ->
                     val m = like.metadata
                     val title = m?.get("title")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                         ?: "Liked track"
@@ -1022,14 +1188,14 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                         durationMs = m?.get("durationMs")?.jsonPrimitive?.longOrNull ?: 0L,
                         coverUrl = m?.get("coverUrl")?.jsonPrimitive?.contentOrNull,
                     )
-                }
+                } ?: _state.value.likedTracks
 
                 // If API recommendations are sparse, enrich with real YouTube Music Radio from top seed!
                 if (recs.size < 6) {
                     val seed = recent.firstOrNull() ?: likedTracks.firstOrNull()
                     if (seed != null) {
                         val radio = yt.fetchRadioTracks(seed, 16)
-                        radio.forEach { (vid, tr) -> videoIdCache[tr.id] = vid }
+                        radio.forEach { (vid, tr) -> loader.rememberVideo(tr.id, vid) }
                         recs = dedupTracks(recs + radio.map { it.second })
                     }
                 }
@@ -1039,13 +1205,13 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                     st.copy(
                         playlists = playlists,
                         likedIds = likedIds,
-                        likedTracks = likedTracks,
+                        likedTracks = likedTracks.arranged(st.mixSettings.likedOrder, newFirst = true) { it.id },
                         recentTracks = recent,
                         recommendations = recs,
                         oauthAccounts = accounts,
                         connectDevices = devices,
                         currentTrack = restoredTrack,
-                        durationMs = restoredTrack?.durationMs ?: st.durationMs,
+                        durationMs = if (st.durationMs > 0L) st.durationMs else restoredTrack?.durationMs ?: 0L,
                         splashActive = if (revealAfter) false else st.splashActive,
                     )
                 }
@@ -1071,6 +1237,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                 playlistTracks = inPlaylists.awaitAll().flatten()
                 refreshPicks()
                 refreshMixes()
+                saveHome()
+                saveAhead()
             }
         }
     }
@@ -1085,7 +1253,14 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             tasteUserId = userId
             tasteLog = log
             daily = saved
-            _state.update { it.copy(mixes = saved.mixes) }
+            val mixing = withContext(Dispatchers.IO) { store.loadMixing(userId) }
+            _state.update { st ->
+                st.copy(
+                    mixes = saved.mixes,
+                    mixSettings = mixing,
+                    likedTracks = st.likedTracks.arranged(mixing.likedOrder, newFirst = true) { it.id },
+                )
+            }
         }
         refreshPicks()
     }
@@ -1224,6 +1399,235 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         playTrack(first, tracks)
     }
 
+    // ─── Mixed Playlists ────────────────────────────────────────────────────
+
+    private fun mixList(source: String): List<ApiTrack> {
+        val st = _state.value
+        return when (source) {
+            MixSettings.LIKED -> st.likedTracks
+            st.activePlaylist?.id -> st.activePlaylistItems.map { it.track }
+            else -> emptyList()
+        }
+    }
+
+    private fun saveMixing(change: (MixSettings) -> MixSettings) {
+        _state.update { it.copy(mixSettings = change(it.mixSettings)) }
+        val st = _state.value
+        val userId = st.user?.id ?: return
+        viewModelScope.launch(Dispatchers.IO) { store.saveMixing(userId, st.mixSettings) }
+    }
+
+    fun setMixOn(source: String, on: Boolean) {
+        saveMixing { it.with(source, it.source(source).copy(on = on)) }
+        if (!on) return
+        // The list may be playing already, started before mixing was turned on.
+        val st = _state.value
+        if (st.mixSource == null && st.queue.isNotEmpty()) {
+            val ids = mixList(source).mapTo(HashSet()) { it.id }
+            if (st.queue.take(50).all { it.id in ids }) _state.update { it.copy(mixSource = source) }
+        }
+        hearSource(source)
+    }
+
+    fun setMixStyle(source: String, style: MixStyle) =
+        saveMixing { it.with(source, it.source(source).let { s -> s.copy(choice = s.choice.copy(style = style)) }) }
+
+    /** Finds the tempo and key of the songs of a mixed list that are on this phone, one at a time. */
+    private fun hearSource(source: String) {
+        hearJob?.cancel()
+        if (!_state.value.mixSettings.source(source).on) return
+        hearJob = viewModelScope.launch {
+            val list = mixList(source)
+            mixer.recall(list.map { it.id })
+            val power = app.getSystemService(PowerManager::class.java)
+            for (track in list) {
+                if (_state.value.heardSongs[track.id]?.complete == true || !cache.contains(track.id)) continue
+                while (_state.value.audioLoading) delay(1_000L)
+                if (!uiVisible || power?.isPowerSaveMode == true) return@launch
+                mixer.hear(track)
+                delay(500L)
+            }
+        }
+    }
+
+    // ─── Order of a list ────────────────────────────────────────────────────
+
+    /** Songs of a list with what identifies each row. */
+    private fun keyedList(source: String): List<Pair<String, ApiTrack>> {
+        val st = _state.value
+        return when (source) {
+            MixSettings.LIKED -> st.likedTracks.map { it.id to it }
+            st.activePlaylist?.id -> st.activePlaylistItems.map { it.effectiveId to it.track }
+            else -> emptyList()
+        }
+    }
+
+    /** Puts a list that had the order [old] in the order [new], on screen, in the queue and for good. */
+    private fun setOrder(source: String, old: List<String>, new: List<String>) {
+        val before = mixList(source).map { it.id }
+        if (source == MixSettings.LIKED) {
+            _state.update { st -> st.copy(likedTracks = st.likedTracks.arranged(new, newFirst = true) { it.id }) }
+            saveMixing { it.copy(likedOrder = _state.value.likedTracks.map { t -> t.id }) }
+        } else {
+            var wanted = new
+            if (_state.value.activePlaylist?.id == source) {
+                _state.update { st -> st.copy(activePlaylistItems = st.activePlaylistItems.arranged(new, newFirst = false) { it.effectiveId }) }
+                wanted = _state.value.activePlaylistItems.map { it.effectiveId }
+            }
+            val save = orderSaves[source]
+            if (save != null) {
+                save.wanted = wanted
+            } else {
+                orderSaves[source] = OrderSave(old, wanted)
+                saveOrder(source)
+            }
+        }
+        // What plays next follows the list, when it is the one being played as it was.
+        val after = mixList(source)
+        _state.update { st -> if (before.isNotEmpty() && st.queue.map { it.id } == before) st.copy(queue = after) else st }
+    }
+
+    /** Brings the server to the wanted order, one change after the other. */
+    private fun saveOrder(playlist: String) {
+        val token = _state.value.token ?: return
+        viewModelScope.launch {
+            while (true) {
+                val save = orderSaves[playlist] ?: return@launch
+                if (save.saved == save.wanted) break
+                val goal = save.wanted
+                val error = sendOrder(token, playlist, save.saved, goal).exceptionOrNull()
+                if (error == null) {
+                    // Songs may have been taken out meanwhile.
+                    save.saved = goal.filter { it in save.wanted }
+                    continue
+                }
+                orderSaves -= playlist
+                showToast(error.message ?: "The new order could not be saved.", isError = true)
+                // Shows what the server really has.
+                if (_state.value.activePlaylist?.id == playlist) {
+                    _state.update { it.copy(sortUndo = null) }
+                    fetchPlaylistDetail(playlist)
+                }
+                return@launch
+            }
+            orderSaves -= playlist
+        }
+    }
+
+    private suspend fun sendOrder(token: String, playlist: String, saved: List<String>, wanted: List<String>): Result<Unit> {
+        val moves = withContext(Dispatchers.Default) { orderMoves(saved, wanted) }
+        if (moves.size > 2) {
+            val done = api.orderPlaylist(token, playlist, wanted).getOrElse { return Result.failure(it) }
+            if (done) return Result.success(Unit)
+        }
+        moves.forEachIndexed { i, (from, to) ->
+            // The server takes two requests per second.
+            if (i > 1) delay(900L)
+            api.moveInPlaylist(token, playlist, from, to).onFailure { return Result.failure(it) }
+        }
+        return Result.success(Unit)
+    }
+
+    fun moveSong(source: String, from: Int, to: Int) {
+        val old = keyedList(source).map { it.first }
+        if (from == to || from !in old.indices || to !in old.indices) return
+        _state.update { it.copy(sortUndo = null) }
+        setOrder(source, old, old.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    /** Listens to the songs Loom does not know yet, then puts each one before the one it mixes best into. */
+    fun sortForMixing(source: String) {
+        val list = keyedList(source)
+        if (list.size < 3) return showToast("Sorting takes at least three songs.")
+        sortJob?.cancel()
+        // One listener at a time.
+        hearJob?.cancel()
+        _state.update { it.copy(mixSorting = MixSorting(source), sortUndo = null) }
+        sortJob = viewModelScope.launch {
+            val tracks = list.map { it.second }
+            mixer.recall(tracks.map { it.id })
+            val missing = tracks.distinctBy { it.id }.filter { mixer.heard.value[it.id]?.analysis?.ears != EARS }
+            _state.update { it.copy(mixSorting = MixSorting(source, 0, missing.size)) }
+            for (two in missing.chunked(2)) {
+                two.map { track ->
+                    launch {
+                        mixer.hear(track)
+                        ensureActive()
+                        _state.update { st -> st.copy(mixSorting = st.mixSorting?.let { it.copy(heard = it.heard + 1) }) }
+                    }
+                }.joinAll()
+            }
+            val unknown = tracks.count { it.id !in mixer.heard.value }
+            if (tracks.size - unknown < 3) {
+                _state.update { it.copy(mixSorting = null) }
+                return@launch showToast("Loom could not listen to these songs. Try again in a moment.", isError = true)
+            }
+            val order = mixer.bestOrder(tracks, _state.value.mixSettings.source(source).choice)
+            val old = list.map { it.first }
+            _state.update { it.copy(mixSorting = null, sortUndo = SortUndo(source, old)) }
+            setOrder(source, old, order.map { old[it] })
+            if (unknown > 0) showToast("${if (unknown == 1) "1 song" else "$unknown songs"} could not be read and went to the end.")
+        }
+    }
+
+    fun stopSorting() {
+        sortJob?.cancel()
+        _state.update { it.copy(mixSorting = null) }
+    }
+
+    fun undoSort() {
+        val undo = _state.value.sortUndo ?: return
+        _state.update { it.copy(sortUndo = null) }
+        setOrder(undo.source, keyedList(undo.source).map { it.first }, undo.keys)
+    }
+
+    fun keepSort() = _state.update { it.copy(sortUndo = null) }
+
+    /** Liked Songs as the server gives them: the last one liked first. */
+    fun newestLikedFirst() {
+        saveMixing { it.copy(likedOrder = emptyList()) }
+        _state.update { it.copy(sortUndo = null) }
+        _state.value.token?.let { hydrateInitialData(it, revealAfter = false) }
+    }
+
+    fun openMixEditor(source: String, from: ApiTrack, to: ApiTrack) {
+        _state.update { it.copy(mixEditor = MixEditor(source, from, to)) }
+        editorJob?.cancel()
+        editorJob = viewModelScope.launch {
+            for (track in listOf(from, to)) {
+                mixer.hear(track).onFailure { e ->
+                    _state.update { it.copy(mixEditor = it.mixEditor?.copy(error = e.message ?: "Could not read this song.")) }
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun closeMixEditor() {
+        editorJob?.cancel()
+        _state.update { it.copy(mixEditor = null) }
+    }
+
+    /** Null goes back to what the whole list does. */
+    fun setMixChoice(choice: MixChoice?) {
+        val ed = _state.value.mixEditor ?: return
+        saveMixing { it.with(ed.source, ed.from.id, ed.to.id, choice) }
+    }
+
+    /** Plays the list from a few seconds before the transition, at [outMs] in the first song. */
+    fun hearTransition(outMs: Long) {
+        val ed = _state.value.mixEditor ?: return
+        if (_state.value.remoteTargetDeviceId != null) {
+            showToast("Transitions are played on this phone only.", isError = true)
+            return
+        }
+        closeMixEditor()
+        _state.update { it.copy(shuffle = false) }
+        // Time for the transition to be built, unless the song is short.
+        pendingSeekAfterLoadMs = (outMs - HEAR_BEFORE_MS).coerceAtLeast(0L)
+        playTrack(ed.from, mixList(ed.source).ifEmpty { listOf(ed.from, ed.to) }, ed.source)
+    }
+
     // ─── Navigation ─────────────────────────────────────────────────────────
 
     fun navigate(page: AppPage, clearStack: Boolean = false) {
@@ -1241,6 +1645,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             is AppPage.ExternalPlaylist -> fetchCollectionDetail(page.browseId)
             is AppPage.Wrapped -> if (_state.value.wrapped == null) loadWrapped(_state.value.wrappedPeriod)
             is AppPage.Settings -> refreshSettingsMeta()
+            is AppPage.LikedSongs -> hearSource(MixSettings.LIKED)
             else -> {}
         }
     }
@@ -1330,7 +1735,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(activeGenre = genre, genreLoading = true, genreTracks = emptyList()) }
         viewModelScope.launch {
             val items = yt.fetchGenreTracks(genre, 20)
-            items.forEach { (vid, tr) -> videoIdCache[tr.id] = vid }
+            items.forEach { (vid, tr) -> loader.rememberVideo(tr.id, vid) }
             _state.update {
                 it.copy(genreLoading = false, genreTracks = items.map { p -> p.second })
             }
@@ -1383,7 +1788,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { rawDetail ->
                     val detail = enrichArtistTopSongs(tok, rawDetail)
                     detail.topSongs.forEach { tr ->
-                        if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
+                        if (tr.id.startsWith("yt:")) loader.rememberVideo(tr.id, tr.id.removePrefix("yt:"))
                     }
                     _state.update { it.copy(artistLoading = false, activeArtist = detail) }
                 },
@@ -1403,7 +1808,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { rawDetail ->
                     val detail = enrichArtistTopSongs(tok, rawDetail)
                     detail.topSongs.forEach { tr ->
-                        if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
+                        if (tr.id.startsWith("yt:")) loader.rememberVideo(tr.id, tr.id.removePrefix("yt:"))
                     }
                     _state.update { it.copy(artistLoading = false, activeArtist = detail) }
                 },
@@ -1420,7 +1825,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             yt.fetchCollectionDetail(browseId).fold(
                 onSuccess = { detail ->
                     detail.tracks.forEach { tr ->
-                        if (tr.id.startsWith("yt:")) videoIdCache[tr.id] = tr.id.removePrefix("yt:")
+                        if (tr.id.startsWith("yt:")) loader.rememberVideo(tr.id, tr.id.removePrefix("yt:"))
                     }
                     _state.update { it.copy(collectionLoading = false, activeCollection = detail) }
                 },
@@ -1439,7 +1844,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val similar = yt.fetchRadioTracks(track, 18)
             if (similar.isNotEmpty() && _state.value.currentTrack?.id == targetId) {
-                similar.forEach { (vid, tr) -> videoIdCache[tr.id] = vid }
+                similar.forEach { (vid, tr) -> loader.rememberVideo(tr.id, vid) }
                 val tracks = similar.map { it.second }.filter { it.id != targetId }
                 _state.update { st ->
                     st.copy(queue = listOf(track) + tracks)
@@ -1453,14 +1858,16 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         playTrackWithSimilarQueue(track)
     }
 
-    fun playShuffled(tracks: List<ApiTrack>) {
+    fun playShuffled(tracks: List<ApiTrack>, source: String? = null) {
         if (tracks.isEmpty()) return
         val shuffled = tracks.shuffled()
         _state.update { it.copy(shuffle = true) }
-        playTrack(shuffled.first(), newQueue = shuffled)
+        playTrack(shuffled.first(), newQueue = shuffled, source = source)
     }
 
-    fun playTrack(track: ApiTrack, newQueue: List<ApiTrack>? = null) {
+    /** [source] says where [newQueue] comes from, for the lists that can be mixed. */
+    fun playTrack(track: ApiTrack, newQueue: List<ApiTrack>? = null, source: String? = null) {
+        if (newQueue != null) _state.update { it.copy(mixSource = source) }
         val remoteTarget = _state.value.remoteTargetDeviceId
         if (remoteTarget != null) {
             val sendQueue = (newQueue ?: _state.value.queue).take(25)
@@ -1489,7 +1896,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun playTrackLocal(rawTrack: ApiTrack, newQueue: List<ApiTrack>? = null) {
-        val token = _state.value.token ?: return
+        if (_state.value.token == null) return
         playRequestId++
         val reqId = playRequestId
 
@@ -1504,132 +1911,255 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             rawTrack
         }
 
-        // Reset temporary speed/pitch/reverb if Keep Across Tracks is off
-        var fx = _state.value.fx
-        if (!fx.keepAcrossTracks && fx.hasActiveSpeedFx) {
-            fx = fx.copy(speed = 1f, pitchSemitones = 0f, reverbEnabled = false)
-            audio.applyFx(fx)
-        }
+        resetTemporaryFx()
+        enterTrack(track, newQueue)
+        val resumePos = pendingSeekAfterLoadMs?.takeIf { it > 1_200L } ?: 0L
+        pendingSeekAfterLoadMs = null
+        if (resumePos > 0L) _state.update { it.copy(positionMs = resumePos) }
+        // Handed over before the download: the player waits for it and the service stays alive.
+        audio.playTrack(track, resumePos)
+        awaitAudio(track, reqId)
+    }
 
-        val cachedVid = videoIdCache[track.id]
-            ?: track.id.removePrefix("yt:").takeIf { track.id.startsWith("yt:") }
-
+    /** Shows [track] as the current one. Its audio may still be on the way. */
+    private fun enterTrack(track: ApiTrack, newQueue: List<ApiTrack>?) {
         closeListening(track)
-        audio.stop()
         _state.update { st ->
             val recent = (listOf(track) + st.recentTracks.filterNot { it.id == track.id }).take(30)
             st.copy(
                 currentTrack = track,
                 queue = newQueue ?: st.queue,
                 recentTracks = recent,
-                audioLoading = true,
-                isPlaying = false,
+                audioLoading = !cache.contains(track.id),
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 currentLyrics = null,
                 lyricsError = null,
-                fx = fx,
             )
         }
-
         fetchLyricsFor(track)
+    }
 
+    /** Follows the download the player is waiting for, then updates what the screen shows. */
+    private fun awaitAudio(track: ApiTrack, reqId: Long) {
         playJob?.cancel()
         playJob = viewModelScope.launch {
-            // Tier 0: Check if the Loom backend has a manually uploaded MP3/M4A override for this track
-            val overrideFile = api.downloadAudioOverrideToFile(getApplication(), token, track)
-            if (overrideFile != null && playRequestId == reqId) {
-                _state.update { it.copy(audioLoading = false) }
-                val resumePos = pendingSeekAfterLoadMs?.also { pendingSeekAfterLoadMs = null } ?: 0L
-                audio.playFile(overrideFile, track, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
-                if (resumePos > 1200L) {
-                    _state.update { it.copy(positionMs = resumePos) }
-                }
-                broadcastConnectState()
-                if (!track.id.startsWith("yt:")) {
-                    launch { api.recordHistory(token, track, 15_000L) }
-                }
-                return@launch
-            }
-
-            val ytRes = yt.resolveTrackAudioToFile(track, cachedVid)
+            loader.quality = _state.value.user?.preferences?.audioQuality ?: "high"
+            val result = loader.load(track)
             if (playRequestId != reqId) return@launch
-
-            ytRes.fold(
-                onSuccess = { cached ->
-                    if (cached.isPartialPreview) {
+            result.fold(
+                onSuccess = { loaded ->
+                    failedInARow = 0
+                    unavailableId = null
+                    withContext(Dispatchers.IO) { cache.markPlaying(track.id) }
+                    if (playRequestId != reqId) return@launch
+                    if (loaded.isPartialPreview) {
                         if (!_state.value.ytConnected && !_state.value.ytSkipPromptDismissed) {
                             _state.update { it.copy(ytSkipPromptOpen = true) }
                         } else {
                             showToast("Stream was throttled by YouTube (partial audio).", isError = true)
                         }
-                    } else if (cached.videoId.isNotBlank()) {
-                        videoIdCache[track.id] = cached.videoId
                     }
-                    val enrichedTrack = if (cached.resolvedArtists.size > track.artists.size) {
-                        resolvedArtistsCache[track.id] = cached.resolvedArtists
-                        track.copy(artists = cached.resolvedArtists)
-                    } else {
-                        track
-                    }
+                    val artists = loaded.resolvedArtists
+                    if (artists.size > track.artists.size) resolvedArtistsCache[track.id] = artists
                     _state.update { st ->
                         val upd: (ApiTrack) -> ApiTrack = { t ->
-                            if (t.id == track.id && enrichedTrack.artists.size > t.artists.size) {
-                                t.copy(artists = enrichedTrack.artists)
-                            } else t
+                            if (t.id == track.id && artists.size > t.artists.size) t.copy(artists = artists) else t
                         }
                         st.copy(
                             audioLoading = false,
-                            currentTrack = if (st.currentTrack?.id == track.id) enrichedTrack else st.currentTrack,
+                            currentTrack = st.currentTrack?.let(upd),
                             recentTracks = st.recentTracks.map(upd),
                             queue = st.queue.map(upd),
                             searchResults = st.searchResults.map(upd),
                             likedTracks = st.likedTracks.map(upd),
                             recommendations = st.recommendations.map(upd),
-                            durationMs = if (st.durationMs <= 0L && cached.durationMs > 0L) cached.durationMs else st.durationMs,
+                            durationMs = if (st.durationMs <= 0L && loaded.durationMs > 0L) loaded.durationMs else st.durationMs,
                         )
                     }
-                    val resumePos = pendingSeekAfterLoadMs?.also { pendingSeekAfterLoadMs = null } ?: 0L
-                    audio.playFile(cached.file, enrichedTrack, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
-                    if (resumePos > 1200L) {
-                        _state.update { it.copy(positionMs = resumePos) }
-                    }
                     broadcastConnectState()
-                    if (!track.id.startsWith("yt:")) {
+                    val token = _state.value.token
+                    if (token != null && !track.id.startsWith("yt:")) {
                         launch { api.recordHistory(token, track, 15_000L) }
                     }
                 },
-                onFailure = { ytErr ->
-                    // Server fallback for Loom catalog tracks
-                    if (!track.id.startsWith("yt:")) {
-                        val quality = _state.value.user?.preferences?.audioQuality ?: "high"
-                        val srv = api.resolveTrackStream(token, track.id, quality).getOrNull()
-                        if (srv != null) {
-                            val file = yt.downloadDirectUrlToFile(track.id, srv.url, srv.headers).getOrNull()
-                            if (file != null && playRequestId == reqId) {
-                                _state.update { it.copy(audioLoading = false) }
-                                val resumePos = pendingSeekAfterLoadMs?.also { pendingSeekAfterLoadMs = null } ?: 0L
-                                audio.playFile(file, track, startPositionMs = if (resumePos > 1200L) resumePos else 0L)
-                                if (resumePos > 1200L) {
-                                    _state.update { it.copy(positionMs = resumePos) }
-                                }
-                                broadcastConnectState()
-                                launch { api.recordHistory(token, track, 15_000L) }
-                                return@launch
-                            }
-                        }
-                    }
-                    _state.update { st ->
-                        st.copy(
+                onFailure = { e ->
+                    failedInARow++
+                    unavailableId = track.id
+                    val st = _state.value
+                    _state.update {
+                        it.copy(
                             audioLoading = false,
                             isPlaying = false,
-                            ytSkipPromptOpen = if (!st.ytConnected && !st.ytSkipPromptDismissed) true else st.ytSkipPromptOpen,
+                            ytSkipPromptOpen = if (!it.ytConnected && !it.ytSkipPromptDismissed) true else it.ytSkipPromptOpen,
                         )
                     }
-                    showToast(ytErr.message ?: "Could not play track.", isError = true)
+                    showToast(e.message ?: "Could not play track.", isError = true)
+                    // One missing song must not stop the music, least of all with the screen off.
+                    if (st.queue.size > 1 && !st.repeat && failedInARow <= 3) {
+                        // Time to read the message, when someone is looking.
+                        if (uiVisible) delay(1_200L)
+                        if (playRequestId == reqId) playNext()
+                    }
                 },
             )
         }
+    }
+
+    /** The player went on by itself to the song prepared by [planNext]. */
+    private fun handleAdvanced(trackId: String) {
+        val st = _state.value
+        val track = plannedNext?.takeIf { it.id == trackId }
+            ?: st.queue.firstOrNull { it.id == trackId }
+            ?: loader.track(trackId)
+            ?: return
+        playRequestId++
+        resetTemporaryFx()
+        enterTrack(track, null)
+        // A mixed song is already well under way.
+        _state.update { it.copy(positionMs = audio.currentPositionMs()) }
+        awaitAudio(track, playRequestId)
+    }
+
+    /** A damaged file is thrown away and fetched once more. */
+    private fun handlePlaybackError(trackId: String) {
+        val cur = _state.value.currentTrack?.takeIf { it.id == trackId } ?: return
+        // A song that could not be downloaded is already dealt with where it was asked for.
+        if (_state.value.audioLoading || unavailableId == trackId) return
+        if (!cache.contains(trackId) || retriedId == trackId) {
+            showToast("Could not play \"${cur.title}\".", isError = true)
+            if (_state.value.queue.size > 1) playNext()
+            return
+        }
+        retriedId = trackId
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { loader.forget(trackId) }
+            playTrackLocal(cur)
+        }
+    }
+
+    private fun resetTemporaryFx() {
+        var fx = _state.value.fx
+        if (!fx.keepAcrossTracks && fx.hasActiveSpeedFx) {
+            fx = fx.copy(speed = 1f, pitchSemitones = 0f, reverbEnabled = false)
+            audio.applyFx(fx)
+            _state.update { it.copy(fx = fx) }
+        }
+    }
+
+    // ─── Songs Loaded Ahead ─────────────────────────────────────────────────
+
+    private data class NextKey(
+        val queue: List<ApiTrack>,
+        val currentId: String?,
+        val shuffle: Boolean,
+        val stopAfter: Boolean,
+        val loading: Boolean,
+        val mixSource: String?,
+        val mixSettings: MixSettings,
+        val lost: Int,
+    )
+
+    private fun nextIndex(st: LoomUiState): Int {
+        val at = st.queue.indexOfFirst { it.id == st.currentTrack?.id }
+        return if (st.shuffle && st.queue.size > 1) (st.queue.indices - at).random() else (at + 1) % st.queue.size
+    }
+
+    /** Chooses the next song, downloads it while the current one plays and gives it to the player. */
+    private suspend fun planNext(key: NextKey) {
+        val st = _state.value
+        val stale = plannedAfter != key.currentId || plannedShuffle != key.shuffle || plannedQueue != key.queue
+        if (stale) {
+            plannedNext = if (key.queue.size > 1) key.queue[nextIndex(st)] else null
+            plannedAfter = key.currentId
+            plannedShuffle = key.shuffle
+            plannedQueue = key.queue
+        }
+        val next = plannedNext?.takeIf { it.id != key.currentId && !key.stopAfter }
+        if (next == null || stale) audio.setNext(null)
+        _state.update { it.copy(mixReadyId = null) }
+        if (next == null || key.loading || !audio.hasLoadedMedia()) return
+        val loaded = loader.load(next).getOrNull()
+        if (loaded != null && !loaded.isPartialPreview) {
+            audio.setNext(next)
+            prepareMix(key, next)
+        }
+        // One more on Wi-Fi, so that skipping twice stays instant.
+        if (!key.shuffle && isOnFreeNetwork()) {
+            val after = key.queue.getOrNull(key.queue.indexOfFirst { it.id == next.id } + 1)
+            if (after != null && after.id != key.currentId) loader.load(after)
+        }
+    }
+
+    /** In a mixed list, builds the transition to [next]. Without one, [next] simply follows. */
+    private suspend fun prepareMix(key: NextKey, next: ApiTrack) {
+        val source = key.mixSource ?: return
+        val current = key.queue.firstOrNull { it.id == key.currentId } ?: return
+        val choice = key.mixSettings.choice(source, current.id, next.id)
+        if (choice.style == MixStyle.Off) return
+        val prepared = mixer.prepare(current, next, choice) ?: return
+        audio.setMix(current.id, next, prepared)
+        _state.update { it.copy(mixReadyId = next.id) }
+    }
+
+    private fun isOnFreeNetwork(): Boolean =
+        !(app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true)
+
+    /**
+     * On Wi-Fi, quietly saves the songs most likely to be played next: quick picks, the start of
+     * each mix, the latest likes. One at a time, and never while a song is being waited for.
+     */
+    private fun saveAhead() {
+        if (saveAheadJob?.isActive == true) return
+        saveAheadJob = viewModelScope.launch {
+            delay(6_000L)
+            val st = _state.value
+            val wanted = (st.quickPicks.map { it.track } + st.mixes.flatMap { it.tracks.take(4) } + st.likedTracks.take(15))
+                .distinctBy { it.id }
+                .filterNot { cache.contains(it.id) }
+                .take(SAVE_AHEAD_COUNT)
+            val power = app.getSystemService(PowerManager::class.java)
+            for (track in wanted) {
+                while (_state.value.audioLoading) delay(1_000L)
+                // Songs saved ahead never push out the ones already listened to.
+                val full = cache.usedBytes > cache.limitBytes * 7 / 10
+                if (!cache.saveAhead || full || !uiVisible || !isOnFreeNetwork() || power?.isPowerSaveMode == true) return@launch
+                loader.load(track)
+                delay(2_500L)
+            }
+        }
+    }
+
+    fun setCacheLimit(bytes: Long) {
+        _state.update { it.copy(cacheLimitBytes = bytes) }
+        viewModelScope.launch(Dispatchers.IO) { cache.setLimit(bytes) }
+    }
+
+    fun setSaveAhead(on: Boolean) {
+        cache.setSaveAhead(on)
+        _state.update { it.copy(saveAhead = on) }
+        if (on) saveAhead()
+    }
+
+    fun clearCache() {
+        saveAheadJob?.cancel()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { cache.clear() }
+            showToast("Saved songs cleared")
+        }
+    }
+
+    fun removeFromCache(track: ApiTrack) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { cache.remove(track.id) }
+            showToast("Removed \"${track.title}\" from this phone")
+        }
+    }
+
+    /** The screen follows the music at 60 fps when it is on, and nearly not at all when it is off. */
+    fun setUiVisible(visible: Boolean) {
+        uiVisible = visible
+        if (visible) saveAhead() else saveHome()
     }
 
     private fun handleTrackEnded() {
@@ -1637,11 +2167,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         val cur = st.currentTrack
         val expectedDur = cur?.durationMs ?: st.durationMs
         val stoppedEarly = expectedDur > 25_000L && st.positionMs > 2_000L && st.positionMs + 12_000L < expectedDur
-        if (stoppedEarly) {
-            if (cur != null) videoIdCache.remove(cur.id)
-            if (!st.ytConnected && !st.ytSkipPromptDismissed) {
-                _state.update { it.copy(ytSkipPromptOpen = true) }
-            }
+        if (stoppedEarly && !st.ytConnected && !st.ytSkipPromptDismissed) {
+            _state.update { it.copy(ytSkipPromptOpen = true) }
         }
         if (st.sleepEndOfTrack) {
             _state.update { it.copy(sleepEndOfTrack = false, isPlaying = false, positionMs = 0L) }
@@ -1666,7 +2193,11 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!audio.hasLoadedMedia()) {
-            _state.value.currentTrack?.let { playTrackLocal(it) }
+            _state.value.currentTrack?.let {
+                // Goes on from where the last session stopped.
+                if (pendingSeekAfterLoadMs == null) pendingSeekAfterLoadMs = _state.value.positionMs
+                playTrackLocal(it)
+            }
             return
         }
         val playing = audio.togglePlayPause()
@@ -1695,13 +2226,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         }
         val st = _state.value
         if (st.queue.isEmpty()) return
-        val curIdx = st.currentTrack?.let { c -> st.queue.indexOfFirst { it.id == c.id } } ?: -1
-        val nextIdx = if (st.shuffle && st.queue.size > 1) {
-            (st.queue.indices - curIdx).random()
-        } else {
-            (curIdx + 1) % st.queue.size
-        }
-        playTrackLocal(st.queue[nextIdx])
+        val planned = plannedNext?.takeIf { plannedAfter == st.currentTrack?.id && plannedQueue == st.queue && plannedShuffle == st.shuffle }
+        playTrackLocal(planned ?: st.queue[nextIndex(st)])
     }
 
     fun playPrev() {
@@ -1747,6 +2273,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         val token = _state.value.token ?: return
         showToast("Reporting \"${track.title}\"...")
         viewModelScope.launch {
+            withContext(Dispatchers.IO) { loader.forget(track.id) }
             api.reportWrongAudio(token, track).fold(
                 onSuccess = { showToast("Reported wrong audio — thank you!") },
                 onFailure = { e -> showToast(e.message ?: "Failed to report track.", isError = true) },
@@ -1785,21 +2312,6 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ─── Lyrics & Visual Lyrics (Completely Separate!) ──────────────────────
-
-    private fun isLyricsCreditLine(text: String): Boolean {
-        val t = text.trim()
-        if (t.isEmpty()) return false
-        val prefixes = listOf(
-            "作词", "作曲", "编曲", "制作人", "混音", "母带", "录音", "监制", "出品",
-            "统筹", "策划", "发行", "吉他", "贝斯", "鼓", "和声", "弦乐", "键盘", "钢琴",
-            "词 :", "词:", "曲 :", "曲:", "词：", "曲：", "制作:", "制作：",
-            "Lyricist", "Composer", "Producer", "Arranger", "Mixed by", "Mastered by",
-            "Written by", "Produced by",
-        )
-        return prefixes.any { p ->
-            t.startsWith(p, ignoreCase = true) && (t.contains(':') || t.contains('：') || p.contains(' '))
-        }
-    }
 
     fun hasSyllableLyrics(lyrics: ApiLyrics? = _state.value.currentLyrics): Boolean {
         val l = lyrics ?: return false
@@ -2103,6 +2615,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLibraryTab(tab: LibraryTab) {
         _state.update { it.copy(libraryTab = tab) }
+        if (tab == LibraryTab.Liked) hearSource(MixSettings.LIKED)
     }
 
     fun toggleLike(track: ApiTrack) {
@@ -2121,6 +2634,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+        // Liked again, it comes back at the top.
+        if (track.id in _state.value.mixSettings.likedOrder) saveMixing { it.copy(likedOrder = it.likedOrder - track.id) }
         viewModelScope.launch {
             val res = if (currentlyLiked) api.unlikeTrack(token, track.id) else api.likeTrack(token, track)
             res.onFailure { e -> showToast(e.message ?: "Could not update like.", isError = true) }
@@ -2132,7 +2647,9 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(activePlaylistLoading = true, activePlaylistItems = emptyList()) }
         viewModelScope.launch {
             api.fetchPlaylistDetail(token, playlistId).fold(
-                onSuccess = { (pl, items) ->
+                onSuccess = { (pl, found) ->
+                    // An order still on its way wins over what the server just answered.
+                    val items = found.arranged(orderSaves[pl.id]?.wanted.orEmpty(), newFirst = false) { it.effectiveId }
                     val covers = items.mapNotNull { it.track.coverUrl }.distinct().take(4)
                     _state.update { st ->
                         st.copy(
@@ -2142,6 +2659,7 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                             playlistCovers = if (covers.isNotEmpty()) st.playlistCovers + (pl.id to covers) else st.playlistCovers,
                         )
                     }
+                    hearSource(pl.id)
                 },
                 onFailure = { e ->
                     _state.update { it.copy(activePlaylistLoading = false) }
@@ -2152,7 +2670,15 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCreatePlaylistDialogOpen(open: Boolean) {
+        if (!open) trackForNewPlaylist = null
         _state.update { it.copy(createPlaylistDialogOpen = open) }
+    }
+
+    /** Asks for a name, then puts [track] in the new playlist. */
+    fun createPlaylistFor(track: ApiTrack) {
+        setPlaylistPickerTarget(null)
+        setCreatePlaylistDialogOpen(true)
+        trackForNewPlaylist = track
     }
 
     fun createPlaylist(name: String) {
@@ -2168,7 +2694,9 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                             createPlaylistDialogOpen = false,
                         )
                     }
-                    showToast("Created playlist \"${pl.name}\"")
+                    val waiting = trackForNewPlaylist
+                    trackForNewPlaylist = null
+                    if (waiting != null) addTrackToPlaylist(waiting, pl) else showToast("Created playlist \"${pl.name}\"")
                 },
                 onFailure = { e -> showToast(e.message ?: "Failed to create playlist.", isError = true) },
             )
@@ -2245,6 +2773,10 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { st ->
                         st.copy(activePlaylistItems = st.activePlaylistItems.filterNot { it.effectiveId == itemId })
                     }
+                    orderSaves.values.forEach {
+                        it.saved -= itemId
+                        it.wanted -= itemId
+                    }
                     showToast("Removed from playlist")
                 },
                 onFailure = { e -> showToast(e.message ?: "Failed to remove track.", isError = true) },
@@ -2276,7 +2808,8 @@ class LoomViewModel(application: Application) : AndroidViewModel(application) {
         val token = _state.value.token ?: return
         importPollJob?.cancel()
         importPollJob = viewModelScope.launch {
-            repeat(60) {
+            // Large playlists take several minutes: follow the job for up to an hour.
+            repeat(1800) {
                 delay(2000L)
                 api.fetchImportJob(token, jobId).onSuccess { job ->
                     _state.update { it.copy(importJob = job) }

@@ -57,6 +57,21 @@ data class ApiPlaylist(
     val shareSlug: String = "",
 )
 
+/** Saved when the app leaves the screen: the next launch starts from it, online or not. */
+@Serializable
+data class HomeSnapshot(
+    val user: UserProfile,
+    val playlists: List<ApiPlaylist> = emptyList(),
+    val playlistCovers: Map<String, List<String>> = emptyMap(),
+    val likedTracks: List<ApiTrack> = emptyList(),
+    val recentTracks: List<ApiTrack> = emptyList(),
+    val recommendations: List<ApiTrack> = emptyList(),
+    val currentTrack: ApiTrack? = null,
+    val queue: List<ApiTrack> = emptyList(),
+    val positionMs: Long = 0L,
+    val mixSource: String? = null,
+)
+
 @Serializable
 data class ApiPlaylistItem(
     val id: String = "",
@@ -355,3 +370,8 @@ internal data class AvatarUploadResponse(val avatarUrl: String)
 
 @Serializable
 internal data class ResolveStreamResponse(val stream: ApiResolvedStream)
+
+/** The same picture big enough for a full-width cover, when its host serves several sizes. */
+fun largeCoverUrl(url: String?): String? = url
+    ?.replace(Regex("=w\\d+-h\\d+"), "=w1080-h1080")
+    ?.replace(Regex("/\\d+x\\d+-"), "/1000x1000-")
